@@ -213,10 +213,10 @@ const QUALITIES = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic'];
 // Tier-invariant quality transition per upgrade; Mythic absorbing
 const TRANSITION = {
   Common:    { Common: 0.70,      Uncommon: 0.30 },
-  Uncommon:  { Uncommon: 0.70,    Rare: 0.30 },
-  Rare:      { Rare: 0.85,        Epic: 0.15 },
-  Epic:      { Epic: 0.925,       Legendary: 0.075 },
-  Legendary: { Legendary: 0.9625, Mythic: 0.0375 },
+  Uncommon:  { Uncommon: 0.85,    Rare: 0.15 },
+  Rare:      { Rare: 0.925,        Epic: 0.075 },
+  Epic:      { Epic: 0.9625,       Legendary: 0.0375 },
+  Legendary: { Legendary: 0.98125, Mythic: 0.01875 },
   Mythic:    { Mythic: 1.0 },
 };
 
@@ -230,8 +230,8 @@ const STEP_INGREDIENTS = {
   6:  ['6050001',    '6090004',    '6020003',    '6070004'],
   7:  ['1899017490', '625147590',  '1639308227', '806992520'],
   8:  ['1464752960', '1224328894', '28056473',   '1743778001'],
-  9:  ['445742898',  '471802228',  '1227914325', '478917'],
-  10: ['2069757207', '547017087',  '117329467',  '944952036'],
+  9:  ['445742898',  '471802228',  '1227914325', '1580025475'],
+  10: ['2069757207', '547017087',  '117329467',  '711364475'],
 };
 const STEP_QTY = [4, 2, 2, 2];
 
