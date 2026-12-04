@@ -47,6 +47,25 @@ TOOL_PARAM_MAP = {
     14: 'mallet_power',    # Construction
 }
 
+# Prospected resources (no world node): seconds per find, calibrated from a
+# BitcraftCV prospecting log (2026-12-04, 41 finds, land, R8) and scaled from the
+# gear worn then. trail = presses + rides to the find (scales with movement),
+# collect = mining the find. Its recipe gives 0.01 ore per swing per power point and the vein
+# takes no damage (ignore_damage), so a find is a time window, like a chummed node: ore per find
+# scales with pick power (crits included) × gather speed, the 49 s stays.
+# shortcut: one log of one player's gear (window measured, not read from the game) —
+# re-measure when the prospecting logs show a different cycle.
+PROSPECT = {
+    '60000': {  # Argent Ore
+        'per_find':    12.7,    # at base_pick × base_gather
+        'trail_sec':   248.0,
+        'collect_sec': 49.0,
+        'base_move':   1.096,   # Movement Multiplier +9.6 %
+        'base_gather': 1.096,   # Gathering Speed +9.6 %
+        'base_pick':   28.0,    # Luminite Pickaxe 24 × Stonesmith's ring crits (1 + 0.3 × 0.55)
+    },
+}
+
 # Fishing node resource_id patterns -> human label
 _NODE_PATTERNS = [
     (re.compile(r'^(\d)110000$'), 'T{tier} Lake (small)'),
@@ -674,8 +693,25 @@ def resolve_sailing_method(item_id, quantity, sailing, gather_speed, craft_speed
     return best
 
 
+def prospect_steps(ore_id, quantity, tool_powers, gather_speed, move_speed, recipes, game_data):
+    """Steps for prospecting `quantity` of a PROSPECT resource: (steps, seconds, finds, per find)."""
+    p = PROSPECT[ore_id]
+    per_find = p['per_find'] * (tool_powers.get(4) or 1) / p['base_pick'] * gather_speed / p['base_gather']
+    finds = quantity / per_find
+    move = move_speed or p['base_move']
+    trail = finds * p['trail_sec'] * p['base_move'] / move
+    collect = finds * p['collect_sec']
+    name = item_name(ore_id, recipes, game_data)
+    return [
+        {'type': 'prospect', 'label': f'Prospect {finds:,.1f} trails ({per_find:.1f} {name} a find)',
+         'qty_out': finds, 'qty_label': 'finds', 'stamina': 0.0, 'time_sec': trail},
+        {'type': 'extract', 'label': f'Collect {name} from {finds:,.1f} finds',
+         'qty_out': quantity, 'qty_label': name, 'casts': finds, 'stamina': 0.0, 'time_sec': collect},
+    ], trail + collect, finds, per_find
+
+
 def resolve_all_methods(item_id, quantity, tool_powers, gather_speed, craft_speed, game_data, recipes,
-                        sailing=None):
+                        sailing=None, move_speed=None):
     """
     Return a list of method dicts for producing `quantity` of `item_id`.
 
@@ -978,6 +1014,38 @@ def resolve_all_methods(item_id, quantity, tool_powers, gather_speed, craft_spee
                 'products':            {sid: quantity},
             })
 
+    # ── Method P: Prospecting (the resource itself, or a chain that buys it) ──
+    if sid in PROSPECT:
+        steps, secs, finds, per_find = prospect_steps(sid, quantity, tool_powers, gather_speed,
+                                                      move_speed, recipes, game_data)
+        methods.append({
+            'method_name': f'Prospecting — {item_name(sid, recipes, game_data)}',
+            'source_node': None, 'node_label': 'Prospecting', 'fish_name': None,
+            'steps': steps, 'total_stamina': 0.0, 'total_time_seconds': secs,
+            'total_casts': finds, 'total_actions': 0.0,
+            'items_per_full_node': per_find,
+            'external_ingredients': [], 'products': {sid: quantity},
+        })
+    for m in list(methods):
+        ext = m.get('external_ingredients') or []
+        found = [x for x in ext if x.get('item_id') in PROSPECT]
+        if not found or m['node_label'] == 'Prospecting':
+            continue
+        pre, secs, finds = [], 0.0, 0.0
+        for x in found:
+            st, t, f, _ = prospect_steps(x['item_id'], x['quantity'], tool_powers, gather_speed, move_speed,
+                                      recipes, game_data)
+            pre, secs, finds = pre + st, secs + t, finds + f
+        methods.append({**m,
+            'method_name': f'Prospecting + {m["method_name"]}',
+            'node_label': 'Prospecting',
+            'steps': pre + m['steps'],
+            'total_time_seconds': m['total_time_seconds'] + secs,
+            'total_casts': m['total_casts'] + finds,
+            'items_per_full_node': quantity / finds if finds else None,
+            'external_ingredients': [x for x in ext if x not in found],
+        })
+
     # ── Method S: Sailing cargo boxes ─────────────────────────────────────────
     sail = resolve_sailing_method(sid, quantity, sailing, gather_speed, craft_speed, recipes, game_data)
     if sail:
@@ -1096,6 +1164,7 @@ class handler(BaseHTTPRequestHandler):
                              'region':     _p('sail_region', '')}
             gather_speed  = float(_p('gather_speed', '1.0'))
             craft_speed   = float(_p('craft_speed',  '1.0'))
+            move_speed    = float(_p('move_speed', '0')) or None
             if gather_speed <= 0:
                 gather_speed = 1.0
             if craft_speed <= 0:
@@ -1118,7 +1187,7 @@ class handler(BaseHTTPRequestHandler):
         try:
             methods = resolve_all_methods(
                 item_id_raw, quantity, tool_powers, gather_speed, craft_speed, game_data, recipes,
-                sailing
+                sailing, move_speed
             )
         except Exception as exc:
             self._send(500, {'error': f'Calculation error: {exc}'})
