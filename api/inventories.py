@@ -27,6 +27,9 @@ class handler(BaseHTTPRequestHandler):
         if not player_id:
             self._send(400, {'error': 'player_id parameter is required'})
             return
+        if not player_id.isdigit():
+            self._send(400, {'error': 'player_id must be a numeric player id'})
+            return
 
         try:
             data = api_get(f'/api/players/{player_id}/inventories')

@@ -109,9 +109,10 @@ def build(username, all_tiers):
     catalog = load_catalog()
     tools, types = catalog['tools'], catalog['types']
 
-    player_id = get_player_id(username)
+    player_id, found = get_player_id(username)
     if not player_id:
         return 404, {'error': f'Player "{username}" not found'}
+    username = found
 
     with ThreadPoolExecutor(max_workers=4) as ex:
         f_inv = ex.submit(api_get, f'/api/players/{player_id}/inventories')

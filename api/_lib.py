@@ -64,18 +64,21 @@ def load_recipes_cache():
 
 
 def get_player_id(username):
-    """Look up a player by username (or a raw entity ID) and return their entity ID, or None if not found."""
+    """
+    Look up a player by username (or a raw entity ID): (entity ID, matched username), or (None, None).
+    Falls back to the first partial match, so callers must show the returned name, not the typed one.
+    """
     if username.isdigit() and len(username) >= 15:
-        return username
+        return username, username
     data = api_get('/api/players', {'q': username, 'limit': 5})
     players = data.get('players', [])
     # Exact match first, then partial
     for p in players:
         if p.get('username', '').lower() == username.lower():
-            return str(p['entityId'])
+            return str(p['entityId']), p['username']
     if players:
-        return str(players[0]['entityId'])
-    return None
+        return str(players[0]['entityId']), players[0].get('username') or username
+    return None, None
 
 
 def get_toolbelt(player_id):

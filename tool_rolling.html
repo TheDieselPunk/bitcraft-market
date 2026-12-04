@@ -1043,7 +1043,7 @@ function updateCurveChart(pTarget, nChainsConf, confPct) {
             label:  item  => `${item.raw.toFixed(1)}% confidence`,
           },
         },
-        vLine: { x: nChainsConf, color: '#cba6f7', label: `${confPct}%` },
+        vLine: { x: nChainsConf / step, color: '#cba6f7', label: `${confPct}%` },
       },
       scales: {
         x: {
@@ -1070,6 +1070,10 @@ function updateCurveChart(pTarget, nChainsConf, confPct) {
 document.getElementById('btn-optimize').addEventListener('click', () => {
   const targetTier    = parseInt(document.getElementById('target-tier').value);
   const targetQuality = document.getElementById('target-rarity').value;
+  if (!targetTier || !targetQuality) {
+    document.getElementById('optimize-note').textContent = 'Pick a target tier and rarity first.';
+    return;
+  }
 
   const { keepSets, cost } = optimize(targetTier, targetQuality);
 

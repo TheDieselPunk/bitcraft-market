@@ -27,10 +27,11 @@ class handler(BaseHTTPRequestHandler):
             return
 
         try:
-            player_id = get_player_id(username)
+            player_id, found = get_player_id(username)
             if not player_id:
                 self._send(404, {'error': f'Player "{username}" not found'})
                 return
+            username = found
 
             tools = get_toolbelt(player_id)
             if not tools:

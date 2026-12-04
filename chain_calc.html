@@ -978,8 +978,9 @@ function fmtTime(sec) {
   if (sec == null || isNaN(sec)) return '—';
   if (sec < 1) return `${(sec * 1000).toFixed(0)} ms`;
   if (sec < 60) return `${sec.toFixed(1)} s`;
+  sec = Math.round(sec);
   const m = Math.floor(sec / 60);
-  const s = Math.round(sec % 60);
+  const s = sec % 60;
   if (m < 60) return `${m}m ${s}s`;
   const h = Math.floor(m / 60);
   const rm = m % 60;

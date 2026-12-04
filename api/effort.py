@@ -41,6 +41,9 @@ class handler(BaseHTTPRequestHandler):
         if not item_id:
             self._send(400, {'error': 'item_id is required'})
             return
+        if player_id and not player_id.isdigit():
+            self._send(400, {'error': 'player_id must be a numeric player id'})
+            return
 
         try:
             quantity = max(1.0, float(quantity_s))

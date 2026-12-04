@@ -31,6 +31,7 @@ async function searchPlayer() {
 
     playerId = data.player_id;
     playerTools = data.tools;
+    document.getElementById('username-input').value = data.username;
 
     renderTools(data.tools);
     document.getElementById('tools-display').style.display = 'block';
@@ -210,6 +211,7 @@ function buildTagFilters() {
 // ── Table ──────────────────────────────────────────────────────────────────
 
 let effortPanelRow = null;
+let effortSeq = 0;  // bumped per request; stale responses are dropped
 let effortItemId   = null;
 
 function renderTable() {
@@ -330,11 +332,12 @@ function refetchEffort(itemId) {
 async function _doFetchEffort(item, quantity) {
   const params = new URLSearchParams({ item_id: item.id, quantity });
   if (playerId) params.set('player_id', playerId);
+  const seq = ++effortSeq;
 
   try {
     const res  = await fetch(`${API}/api/effort?${params}`);
     const data = await res.json();
-    if (!effortPanelRow) return;
+    if (seq !== effortSeq || !effortPanelRow) return;
     const panel = document.getElementById('effort-panel');
     if (!panel) return;
     if (!res.ok || data.error) {
@@ -343,6 +346,7 @@ async function _doFetchEffort(item, quantity) {
     }
     _renderEffortPanel(data, item);
   } catch (e) {
+    if (seq !== effortSeq) return;
     const panel = document.getElementById('effort-panel');
     if (panel) panel.innerHTML = `<div style="color:var(--red);padding:12px">Failed to reach the server.</div>`;
   }
