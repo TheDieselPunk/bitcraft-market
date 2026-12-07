@@ -157,6 +157,15 @@
         </select>
       </div>
       <div class="field">
+        <label class="lbl" for="end-tier">Upgrade up to</label>
+        <select id="end-tier">
+          <option value="" selected>Max tier for my skill</option>
+          <option value="2">T2</option><option value="3">T3</option><option value="4">T4</option>
+          <option value="5">T5</option><option value="6">T6</option><option value="7">T7</option>
+          <option value="8">T8</option><option value="9">T9</option><option value="10">T10</option>
+        </select>
+      </div>
+      <div class="field">
         <label class="check">
           <input type="checkbox" id="credit" />
           <span>Credit leftover tools
@@ -185,14 +194,17 @@
     <div class="card">
       <div class="card-title">How the verdict works</div>
       <div class="legend">
-        <div><span class="verdict v-good">Good deal</span> under 85% of fair value</div>
-        <div><span class="verdict v-fair">Fair</span> 85–115% of fair value</div>
-        <div><span class="verdict v-over">Overpriced</span> over 115% of fair value</div>
+        <div><span class="verdict v-good">Good deal</span> under 85% of the cheapest other way</div>
+        <div><span class="verdict v-fair">Fair</span> 85–115%</div>
+        <div><span class="verdict v-over">Overpriced</span> over 115%</div>
       </div>
-      <p class="hint" style="margin-top:10px">Fair value is the expected ingredient cost of rolling that tier and quality yourself:
-        craft at T1, upgrade tier by tier, and stop (selling the tool, if leftovers are credited) whenever a roll makes
-        continuing cost more than it's worth. It uses the same upgrade odds as Tool Rolling.</p>
-      <p class="hint">It's an average. Rolling can cost much more if you're unlucky, while a listing is a fixed price.</p>
+      <p class="hint" style="margin-top:10px">Every listing is judged as the tool you'll end with at your "upgrade up to" tier.
+        <b>Upgraded cost</b> is its price plus the materials to upgrade it there, less the expected value of the
+        quality ups rolled on the way, so a lower-tier tool of high quality gets credit for its potential.</p>
+      <p class="hint"><b>Cheapest other way</b> to get that tier and quality: roll it from a T1 craft, buy another listed
+        tool of this type and upgrade it, or re-roll one quality below with scrap and solvent. Scrap is priced as the
+        median-priced tool of that tier scrapped. Same odds as Tool Rolling.</p>
+      <p class="hint">These are averages. Rolling can cost much more if you're unlucky, while a listing is a fixed price.</p>
     </div>
   </div>
 
@@ -268,7 +280,15 @@ function ingredientPrice(itemId) {
 }
 
 /** Ingredient cost of one craft at tier t, or null when an ingredient has no listing. */
+const craftCache = new Map();  // cleared each render; bisections call this thousands of times
+
 function craftCost(t) {
+  if (craftCache.has(t)) return craftCache.get(t);
+  craftCache.set(t, craftCostUncached(t));
+  return craftCache.get(t);
+}
+
+function craftCostUncached(t) {
   let total = 0;
   for (let i = 0; i < 4; i++) {
     const p = ingredientPrice(STEP_INGREDIENTS[t][i]);
@@ -352,6 +372,151 @@ function fairValue(type, T, Q, credit = document.getElementById('credit').checke
   return result;
 }
 
+// ── Cheapest route to a tool, and what a listing is worth as a start ─────────
+//
+// A tool at tier E and quality Q can be had by rolling from scratch (fairValue), by buying a
+// lower tool (any listing of this type, tier ≤ E, quality ≤ Q) and upgrading it, or by
+// re-rolling a tier-E tool one quality below with scrap and solvent. bestCost takes the cheapest.
+
+// Scrap from scrapping one tool of each quality; re-roll recipes keyed by the input quality.
+const SCRAP_YIELD = { Common: 1, Uncommon: 3, Rare: 15, Epic: 50, Legendary: 150, Mythic: 500 };
+const REROLL = {  // input quality → scrap, solvents, lowest tier the recipe exists at
+  Common:    { scrap: 3,  solv: 1, minTier: 2 },
+  Uncommon:  { scrap: 5,  solv: 1, minTier: 3 },
+  Rare:      { scrap: 15, solv: 1, minTier: 4 },
+  Epic:      { scrap: 30, solv: 1, minTier: 5 },
+  Legendary: { scrap: 50, solv: 2, minTier: 6 },
+};
+const STABILIZER_COST = 75;  // NPC price
+// Per tier: tool scrap, reforging solvent, chemical catalyst, fish oil, seeds (same ids as tool_rolling_rerolling.html)
+const REROLL_ITEMS = {
+  2:  ['915605880',  '782755200',  '283591176',  '2110010',    ['2100005', '2100008', '2100015']],
+  3:  ['1135256162', '1014472344', '1020188259', '3110010',    ['3100005', '3100008', '3100015']],
+  4:  ['1056554024', '1866006436', '98643046',   '4110010',    ['4100005', '4100008', '4100015']],
+  5:  ['378818464',  '1336640512', '1030159712', '5110010',    ['5100005', '5100008', '5100015']],
+  6:  ['945955998',  '479733233',  '389773215',  '6110010',    ['6100005', '6100008', '6100015']],
+  7:  ['785195103',  '1639666736', '1569513170', '793439431',  ['1008417993', '2115422084', '53729166']],
+  8:  ['1571207479', '2081179538', '1359102754', '9679815',    ['1024977657', '757946117', '2129960803']],
+  9:  ['1769663933', '1047477197', '1527038072', '1491156124', ['2120609742', '1537113956', '1530487215']],
+  10: ['1083525875', '214980690',  '391105297',  '1096168904', ['1239830729', '21938971', '1181587439']],
+};
+
+const minOf = xs => { const v = xs.filter(x => x != null && isFinite(x)); return v.length ? Math.min(...v) : null; };
+
+function solventCost(t) {
+  const [, solv, cat, oil, seeds] = REROLL_ITEMS[t];
+  const seed = minOf(seeds.map(ingredientPrice));
+  const o = ingredientPrice(oil);
+  const catalyst = minOf([ingredientPrice(cat), o != null && seed != null ? 2 * o + 10 * seed : null]);
+  return minOf([ingredientPrice(solv), catalyst != null ? catalyst + STABILIZER_COST : null]);
+}
+
+/** Scrap has few listings, so also price it as a tool of that tier scrapped (median listing: a re-roll
+ *  chain needs dozens of scrap, more than the single cheapest tool gives). */
+const scrapCache = new Map();
+
+function scrapCost(t) {
+  if (scrapCache.has(t)) return scrapCache.get(t);
+  const fromTools = Object.values(catalog.tools)
+    .filter(x => x.tier === t && x.price?.median)
+    .map(x => x.price.median / SCRAP_YIELD[x.rarity]);
+  scrapCache.set(t, minOf([ingredientPrice(REROLL_ITEMS[t][0]), ...fromTools]));
+  return scrapCache.get(t);
+}
+
+/** Value of holding (t, q) when reaching tier E at quality ≥ Q is worth lambda; may stop (worth 0). */
+function holdValue(t0, q0, E, Q, lambda) {
+  const qi = QUALITIES.indexOf(Q);
+  let W = {};
+  for (const q of QUALITIES) W[q] = QUALITIES.indexOf(q) >= qi ? lambda : 0;
+  for (let t = E - 1; t >= t0; t--) {
+    const next = {};
+    for (const q of QUALITIES) {
+      let roll = -craftCost(t + 1);
+      for (const [q2, p] of Object.entries(TRANSITION[q])) roll += p * W[q2];
+      next[q] = Math.max(0, roll);
+    }
+    W = next;
+  }
+  return W[q0];
+}
+
+/** Expected cost per (E, Q) tool when buying (t0, q0) at `price` and upgrading it. */
+function buyAndUpgrade(t0, q0, price, E, Q) {
+  if (t0 === E) return q0 === Q ? price : null;
+  for (let t = t0 + 1; t <= E; t++) if (craftCost(t) == null) return null;
+  let lo = 0, hi = 1;
+  while (holdValue(t0, q0, E, Q, hi) < price && hi < 1e13) hi *= 2;
+  if (hi >= 1e13) return null;
+  for (let i = 0; i < 50; i++) {
+    const mid = (lo + hi) / 2;
+    if (holdValue(t0, q0, E, Q, mid) < price) lo = mid; else hi = mid;
+  }
+  return hi;
+}
+
+/** Listing prices for this tool type: catalog lowest, overridden by live listings in the selected regions.
+ *  `skip`: the item being judged, left out so its own listings aren't its alternative. */
+function typeSources(typeEntry, skip) {
+  const src = {};
+  for (const [id, t] of Object.entries(catalog.tools)) {
+    if (t.type === typeEntry.type && t.rollable && t.price?.lowest) src[id] = { tier: t.tier, rarity: t.rarity, price: t.price.lowest };
+  }
+  for (const c of typeEntry.candidates) {
+    const o = c.orders.filter(regionOk);
+    if (o.length) src[c.item_id] = { tier: c.tier, rarity: c.rarity, price: o[0].price };
+  }
+  delete src[skip];
+  return src;
+}
+
+const bestCache = new Map();
+
+/** Cheapest expected cost of a (tier E, quality Q) tool of this type, or null. */
+function bestCost(typeEntry, E, Q, skip = null) {
+  const key = `${typeEntry.type}|${E}|${Q}|${skip ?? ''}`;
+  if (bestCache.has(key)) return bestCache.get(key);
+  bestCache.set(key, null);  // guards the re-roll recursion
+  const qi = QUALITIES.indexOf(Q);
+  const routes = [fairValue(typeEntry.type, E, Q)];
+  for (const s of Object.values(typeSources(typeEntry, skip))) {
+    if (s.tier <= E && QUALITIES.indexOf(s.rarity) <= qi) routes.push(buyAndUpgrade(s.tier, s.rarity, s.price, E, Q));
+  }
+  const prev = QUALITIES[qi - 1], rr = REROLL[prev];
+  if (rr && E >= rr.minTier) {
+    const base = bestCost(typeEntry, E, prev, skip), sc = scrapCost(E), sv = solventCost(E);
+    if (base != null && sc != null && sv != null) routes.push(base + (rr.scrap * sc + rr.solv * sv) / TRANSITION[prev][Q]);
+  }
+  const best = minOf(routes);
+  bestCache.set(key, best);
+  return best;
+}
+
+/** What buying (t, q) at `price` comes to once upgraded to tier E: price plus upgrade materials,
+ *  less the expected value of the quality ups rolled on the way. Null if an upgrade can't be priced. */
+function endCost(typeEntry, t, q, price, E) {
+  let cost = price, dist = { [q]: 1 };
+  for (let s = t + 1; s <= E; s++) {
+    const c = craftCost(s);
+    if (c == null) return null;
+    cost += c;
+    const next = {};
+    for (const [q1, p1] of Object.entries(dist)) for (const [q2, p2] of Object.entries(TRANSITION[q1])) next[q2] = (next[q2] || 0) + p1 * p2;
+    dist = next;
+  }
+  const base = bestCost(typeEntry, E, q);
+  for (const [q2, p] of Object.entries(dist)) {
+    const v = q2 !== q && base != null ? bestCost(typeEntry, E, q2) : null;
+    if (v != null) cost -= p * Math.max(0, v - base);
+  }
+  return cost;
+}
+
+function endTierFor(typeEntry, tier) {
+  const pick = parseInt(document.getElementById('end-tier').value);
+  return Math.max(tier, pick || typeEntry.max_tier);
+}
+
 function verdictFor(price, fair) {
   if (fair == null) return { cls: 'v-none', label: 'No estimate', why: 'Some ingredients for this tier have no listings in the selected regions.' };
   if (fair <= 0) return { cls: 'v-none', label: 'Roll instead', why: 'At these listing prices, selling the off-quality rolls pays for the whole chain.' };
@@ -380,6 +545,9 @@ function render() {
   const box = document.getElementById('results');
   if (!upgrades || !catalog) return;
   fairCache.clear();
+  bestCache.clear();
+  craftCache.clear();
+  scrapCache.clear();
   const onlyGood = document.getElementById('only-good').checked;
 
   let rows = '';
@@ -389,7 +557,7 @@ function render() {
     const curText = cur
       ? `<span class="q-${cur.rarity}">${esc(cur.rarity)}</span> ${esc(cur.name)} · power ${cur.power}`
       : 'none in toolbelt';
-    rows += `<tr class="type-row"><td colspan="7"><span class="tname">${esc(type.name)}</span>
+    rows += `<tr class="type-row"><td colspan="8"><span class="tname">${esc(type.name)}</span>
       <span class="tmeta">You have: ${curText}</span>
       <span class="tmeta">${esc(type.skill_name)} ${type.skill_level} · up to T${type.max_tier}</span></td></tr>`;
 
@@ -398,31 +566,35 @@ function render() {
       const orders = c.orders.filter(regionOk);
       if (orders.length === 0) continue;
       const best = orders[0];
-      const fair = fairValue(type.type, c.tier, c.rarity);
-      const v = verdictFor(best.price, fair);
+      const E = endTierFor(type, c.tier);
+      const asEnd = endCost(type, c.tier, c.rarity, best.price, E);
+      const other = bestCost(type, E, c.rarity, c.item_id);
+      const v = asEnd == null ? verdictFor(0, null) : verdictFor(asEnd, other);
       if (v.cls === 'v-good') good++;
       if (onlyGood && v.cls !== 'v-good') continue;
       typeRows++; shown++;
       const gain = c.power - (cur ? cur.power : 0);
-      const pct = v.r != null ? `<span class="sub-label">${Math.round(v.r * 100)}% of fair</span>` : '';
+      const pct = v.r != null ? `<span class="sub-label">${Math.round(v.r * 100)}% of cheapest other way</span>` : '';
+      const endLabel = E > c.tier ? `<span class="sub-label">as ${esc(c.rarity)} T${E}</span>` : '';
       rows += `<tr>
         <td><span class="q-${c.rarity}">${esc(c.rarity)}</span> ${esc(c.name)}<span class="sub-label">T${c.tier}</span></td>
         <td class="num">${c.power}<span class="gain">+${gain}</span></td>
         <td class="num">${fmtCost(best.price)}${orders.length > 1 ? `<span class="sub-label">${orders.length} listings</span>` : ''}</td>
-        <td class="num">${fair > 0 ? fmtCost(fair) : '—'}</td>
+        <td class="num">${fmtCost(asEnd)}${endLabel}</td>
+        <td class="num">${other > 0 ? fmtCost(other) : '—'}</td>
         <td><span class="verdict ${v.cls}" title="${esc(v.why || '')}">${v.label}</span>${pct}</td>
         <td>${esc(best.regionName)}<span class="sub-label">${esc(best.claimName)}</span></td>
         <td>${esc(best.seller)}</td>
       </tr>`;
     }
     if (typeRows === 0) {
-      rows += `<tr class="empty-row"><td colspan="7">${onlyGood ? 'No good deals' : 'No better listings'} in the selected regions.</td></tr>`;
+      rows += `<tr class="empty-row"><td colspan="8">${onlyGood ? 'No good deals' : 'No better listings'} in the selected regions.</td></tr>`;
     }
   }
 
   box.innerHTML = `<div class="table-wrap"><table>
     <thead><tr>
-      <th>Tool</th><th class="num">Power</th><th class="num">Cheapest</th><th class="num">Fair value</th>
+      <th>Tool</th><th class="num">Power</th><th class="num">Cheapest</th><th class="num">Upgraded cost</th><th class="num">Cheapest other way</th>
       <th>Verdict</th><th>Region · claim</th><th>Seller</th>
     </tr></thead>
     <tbody>${rows}</tbody></table></div>`;
@@ -520,7 +692,7 @@ document.getElementById('btn-regions-none').addEventListener('click', () => {
 document.getElementById('btn-load').addEventListener('click', loadPlayer);
 document.getElementById('username').addEventListener('keydown', e => { if (e.key === 'Enter') loadPlayer(); });
 document.getElementById('all-tiers').addEventListener('change', () => { if (upgrades) loadPlayer(); });
-for (const id of ['pricing-mode', 'credit', 'only-good']) {
+for (const id of ['pricing-mode', 'end-tier', 'credit', 'only-good']) {
   document.getElementById(id).addEventListener('change', render);
 }
 
