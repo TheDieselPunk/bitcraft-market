@@ -6,6 +6,7 @@
   <title>Tool Rolling + Rerolling — Bitcraft</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
   <script src="/roll_lp.js"></script>
+  <script src="/live_inventory.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -41,6 +42,15 @@
     #chart-card-curve canvas { flex: 1; min-height: 0; }
 
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 14px; }
+    .guide-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; }
+    .guide-row input, .guide-row select {
+      background: var(--surface2); border: 1px solid var(--border); border-radius: 6px;
+      padding: 6px 9px; color: var(--fg); font-size: 13px; outline: none;
+    }
+    .guide-row .btn-refresh { width: auto; margin: 0; padding: 6px 14px; }
+    .guide-goal { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-top: 10px; font-size: 13px; line-height: 1.6; }
+    .guide-goal .need { color: var(--fg-dim); font-size: 12px; }
+    .guide-goal .short { color: #f38ba8; }
     .card:last-child { margin-bottom: 0; }
     .card-title { font-size: 11px; color: var(--fg-dim); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 14px; font-weight: 600; }
 
@@ -262,6 +272,19 @@
 
   <!-- ── Right panel ── -->
   <div>
+    <div class="card" id="guide-card">
+      <div class="card-title">Live Guide</div>
+      <p class="hint">Follows your inventory live through the game's relay (containers in your current region) and says
+        what to do next for each goal. Prices come from the Market Pricing settings.</p>
+      <div class="guide-row">
+        <input type="text" id="guide-player" placeholder="Player name…" style="flex:1;min-width:140px">
+        <button class="btn-refresh" id="guide-connect">Connect</button>
+      </div>
+      <div class="hint" id="guide-status" style="margin-bottom:8px"></div>
+      <div id="guide-goals"></div>
+      <div id="guide-out"></div>
+    </div>
+
     <div class="card">
       <div class="card-title" id="summary-title">Material Requirements</div>
       <div class="table-wrap">
@@ -1175,6 +1198,7 @@ function calculate() {
   // Always update the solvent and reroll cards (they handle their own empty state)
   updateSolventCard(targetTier);
   updatePlanCard(targetTier, targetQuality);
+  renderGuide();
 
   if (!tierVal || !targetQuality) return;
 
@@ -1408,6 +1432,149 @@ document.getElementById('btn-optimize').addEventListener('click', () => {
   document.getElementById('optimize-note').textContent =
     `Optimal: ${parts.join(' · ')} → ${fmtCost(cost)}`;
 });
+
+// ── Live guide ────────────────────────────────────────────────────────────────
+// Up to three goals (tool type, tier, quality). For each, every held piece of that type is tried as the start
+// of the cheapest plan (roll_lp.js), with the scrap on hand as stock; the cheapest start's first move is the
+// next step. Pieces and scrap are given out goal by goal, so later goals don't count on what earlier ones use.
+
+const GUIDE_GOALS = 3;
+const TOOL_SCRAP_IDS = { 1: '1959498183', 2: '915605880', 3: '1135256162', 4: '1056554024', 5: '378818464',
+                         6: '945955998', 7: '785195103', 8: '1571207479', 9: '1769663933', 10: '1083525875' };
+let toolCatalog = null, liveCounts = null, liveFeed = null;
+let guideGoals = JSON.parse(localStorage.getItem('rerollGuideGoals') || '[]');
+
+const scrapName = t => t === 1 ? 'Rough Tool Scrap' : SOLVENT_DATA[t].scrapName;
+const toolName = (type, tier) => Object.values(toolCatalog.tools).find(x => x.type == type && x.tier === tier)?.name
+  ?? `T${tier} ${toolCatalog.types[type]?.name}`;
+
+function buildGuideGoals() {
+  const box = document.getElementById('guide-goals');
+  box.innerHTML = '';
+  for (let i = 0; i < GUIDE_GOALS; i++) {
+    const g = guideGoals[i] ||= {};
+    const row = document.createElement('div');
+    row.className = 'guide-row';
+    const opt = (v, label, sel) => `<option value="${v}"${sel ? ' selected' : ''}>${label}</option>`;
+    const types = Object.entries(toolCatalog.types).map(([id, t]) => opt(id, t.name, id == g.type)).join('');
+    const tiers = Object.keys(STEP_DATA).filter(t => t > 1).map(t => opt(t, `T${t}`, t == g.tier)).join('');
+    const qs = rollTierQs(+g.tier || 10).map(q => opt(q, q, q === g.q)).join('');
+    row.innerHTML = `<span class="hint" style="margin:0;width:48px">Goal ${i + 1}</span>
+      <select data-k="type">${opt('', '— none —', !g.type)}${types}</select>
+      <select data-k="tier">${tiers}</select><select data-k="q">${qs}</select>`;
+    row.querySelectorAll('select').forEach(sel => {
+      if (!g[sel.dataset.k] && sel.dataset.k !== 'type') g[sel.dataset.k] = sel.value;
+      sel.addEventListener('change', () => {
+        g[sel.dataset.k] = sel.value;
+        if (!rollTierQs(+g.tier).includes(g.q)) g.q = rollTierQs(+g.tier).at(-1);
+        localStorage.setItem('rerollGuideGoals', JSON.stringify(guideGoals));
+        buildGuideGoals();
+        renderGuide();
+      });
+    });
+    box.appendChild(row);
+  }
+}
+
+async function connectGuide() {
+  const name = document.getElementById('guide-player').value.trim(), status = document.getElementById('guide-status');
+  if (!name) return;
+  localStorage.setItem('lastUsername', name);
+  liveFeed?.stop();
+  liveCounts = null;
+  renderGuide();
+  status.textContent = 'Looking up player…';
+  try {
+    const r = await fetch(`/api/search?region=1&username=${encodeURIComponent(name)}`), p = await r.json();
+    if (!r.ok || p.error) { status.textContent = p.error || 'Player not found.'; return; }
+    if (!p.region_id) { status.textContent = `${p.username}: region unknown, can't follow the live inventory.`; return; }
+    const label = { connecting: 'connecting to the relay…', live: 'live', retrying: 'lost the relay, retrying…' };
+    liveFeed = liveInventory(p.player_id, p.region_id, counts => { liveCounts = counts; renderGuide(); },
+      st => { status.textContent = `${p.username} · region ${p.region_id} · ${label[st]}`; });
+  } catch { status.textContent = 'Player lookup failed.'; }
+}
+
+/** "have/need name" for one ingredient, red when short. */
+function needLine(id, name, need) {
+  const have = liveCounts[id] || 0;
+  return `<span class="${have < need ? 'short' : ''}">${fmt(have)}/${fmt(need)} ${name}</span>`;
+}
+function craftNeeds(t) {
+  const s = STEP_DATA[t];
+  return [needLine(s.ingotId, s.ingot, s.ingotQty), needLine(s.ropeId, s.rope, 2),
+          needLine(s.plankId, s.plank, 2), needLine(s.leatherId, s.leather, 2)].join(' · ');
+}
+
+function renderGuide() {
+  const out = document.getElementById('guide-out');
+  const goals = guideGoals.filter(g => g.type && g.tier && g.q);
+  if (!toolCatalog || !goals.length) { out.innerHTML = ''; return; }
+  if (!liveCounts) { out.innerHTML = '<p class="hint" style="margin-top:10px">Connect a player to see the steps.</p>'; return; }
+  if (!rollSolver) {
+    out.innerHTML = '<p class="hint" style="margin-top:10px">Loading the solver…</p>';
+    loadRollSolver().then(ok => ok ? renderGuide() : (out.innerHTML = '<p class="hint">Could not load the solver (cdn.jsdelivr.net).</p>'));
+    return;
+  }
+  const stock = Object.fromEntries(Object.entries(TOOL_SCRAP_IDS).map(([t, id]) => [t, liveCounts[id] || 0]));
+  const taken = {};   // item id → pieces given to earlier goals
+  const solvent = t => computeSolventCost(t)?.solventCost ?? null;
+  const box = (g, body) => `<div class="guide-goal"><strong>${qBadge(g.q)} ${toolName(g.type, +g.tier)}</strong><br>${body}</div>`;
+
+  out.innerHTML = goals.map(g => {
+    const E = +g.tier;
+    const held = Object.entries(liveCounts).map(([id, n]) => ({ id, n: n - (taken[id] || 0), ...toolCatalog.tools[id] }))
+      .filter(h => h.n > 0 && h.type == g.type && h.tier <= E && h.rarity);
+    const done = held.find(h => h.tier === E && QUALITIES.indexOf(h.rarity) >= QUALITIES.indexOf(g.q));
+    if (done) { taken[done.id] = (taken[done.id] || 0) + 1; return box(g, `✓ Done — you hold a ${done.rarity} ${done.name}.`); }
+    for (let t = 1; t <= E; t++) if (!hasPrices(t)) return box(g, 'Some crafting ingredients have no listings in the selected regions.');
+
+    const opts = { E, target: g.q, craft: costPerCraft, solvent, scrapStock: stock };
+    let best = { h: null, plan: cheapestRoll(opts) };
+    for (const h of held) {
+      const plan = cheapestRoll({ ...opts, start: [h.tier, h.rarity], fresh: false });
+      if (plan && (!best.plan || plan.cost < best.plan.cost)) best = { h, plan };
+    }
+    const { h, plan } = best;
+    if (!plan) return box(g, 'No plan at these prices.');
+    if (h) taken[h.id] = (taken[h.id] || 0) + 1;
+    // this goal's expected net scrap use comes out of the stock left for the next goals
+    for (const [t, s] of Object.entries(plan.tiers)) stock[t] = Math.max(0, stock[t] - Math.max(0, s.used - s.made));
+
+    let step;
+    if (!h) {
+      step = `Craft a T1 ${toolName(g.type, 1)}.<div class="need">${craftNeeds(1)}</div>`;
+    } else {
+      const at = plan.moves.filter(m => m.t === h.tier && m.q === h.rarity && m.a !== 'fscrap');
+      const m = at.reduce((a, b) => plan.x[b.name] > plan.x[a.name] ? b : a);
+      const piece = `${h.rarity} ${h.name}`;
+      if (m.a === 'upgrade') {
+        step = `Upgrade your ${piece} to T${h.tier + 1} (${(100 * (ROLL_STEP_UP[h.rarity] ?? 0)).toFixed(1)}% to step up to ${rollNextQ(h.rarity) ?? h.rarity}).` +
+               `<div class="need">${craftNeeds(h.tier + 1)}</div>`;
+      } else if (m.a === 'reroll') {
+        step = `Reroll your ${piece} (${(100 * m.rr.p).toFixed(2)}% to become ${rollNextQ(h.rarity)}).<div class="need">` +
+               `${needLine(TOOL_SCRAP_IDS[h.tier], scrapName(h.tier), m.rr.scrap)} · ` +
+               `${needLine(ROLL_SOLVENT_IDS[h.tier].solv, SOLVENT_DATA[h.tier].prefix + ' Reforging Solvent', m.rr.solv)}</div>`;
+      } else {
+        const gain = h.tier > 1 ? ` (+${SCRAP_YIELD[h.rarity]} ${scrapName(h.tier)})` : '';
+        step = `${m.a === 'sell' ? 'Sell' : 'Scrap'} your ${piece}${m.a === 'sell' ? '' : gain}, then craft a new T1 ${toolName(g.type, 1)}.` +
+               `<div class="need">${craftNeeds(1)}</div>`;
+      }
+    }
+    const spare = held.filter(x => x !== h).map(x => `${x.n}× ${x.rarity} ${x.name}`).join(', ');
+    return box(g, `<strong>Next:</strong> ${step}` +
+      `<div class="need">Expected hex to finish: ${fmtCost(plan.cost)}` +
+      (spare ? ` · Also holding: ${spare}` : '') + '</div>');
+  }).join('');
+}
+
+document.getElementById('guide-connect').addEventListener('click', connectGuide);
+document.getElementById('guide-player').addEventListener('keydown', e => { if (e.key === 'Enter') connectGuide(); });
+fetch('/data/tool_catalog.json').then(r => r.json()).then(c => {
+  toolCatalog = c;
+  buildGuideGoals();
+  const saved = localStorage.getItem('lastUsername');
+  if (saved) { document.getElementById('guide-player').value = saved; connectGuide(); }
+}).catch(() => { document.getElementById('guide-status').textContent = 'Could not load the tool catalog.'; });
 
 // ── Init ──────────────────────────────────────────────────────────────────────
 

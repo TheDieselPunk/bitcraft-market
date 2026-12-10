@@ -47,11 +47,13 @@ function loadRollSolver() {
  *   rerolls    false to roll only
  *   scale      scrap factor of the piece rolled (armor slot: 1, 3 or 5)
  *   factories  [{ craft(t), scale }]: other pieces that may be crafted up and scrapped into the same pool
+ *   scrapStock {tier: n} scrap already on hand, usable on top of what discards make
+ *   fresh      the start piece is yet to be crafted (its T1 craft is paid); default: start is a T1
  * Returns { cost, moves, x, tiers } or null. tiers[t] = { made, used, factory, worth }: scrap per finished piece
  * (factory = made by factory chains),
  * and what one more scrap at that tier would save (0 when there's spare).
  */
-function cheapestRoll({ E, target, craft, solvent, start = [1, 'Common'], sell = null, rerolls = true, scale = 1, factories = [] }) {
+function cheapestRoll({ E, target, craft, solvent, start = [1, 'Common'], sell = null, rerolls = true, scale = 1, factories = [], scrapStock = {}, fresh = start[0] === 1 }) {
   const gi = ROLL_QUALITIES.indexOf(target);
   const isDone = (t, q) => t === E && ROLL_QUALITIES.indexOf(q) >= gi;
   if (!rollTierQs(start[0]).includes(start[1]) || start[0] > E) return null;
@@ -114,7 +116,7 @@ function cheapestRoll({ E, target, craft, solvent, start = [1, 'Common'], sell =
   const lp = [
     'Minimize', ' obj: ' + lin(Object.fromEntries(moves.map(m => [m.name, m.cost]))),
     'Subject To',
-    ...Object.entries(rows).map(([r, c]) => ` ${r}: ${lin(c)} ${r.startsWith('scrap') ? '<=' : '='} ${r === startRow ? 1 : 0}`),
+    ...Object.entries(rows).map(([r, c]) => ` ${r}: ${lin(c)} ${r.startsWith('scrap') ? '<=' : '='} ${r.startsWith('scrap') ? scrapStock[r.slice(6)] || 0 : r === startRow ? 1 : 0}`),
     'Bounds', ...moves.filter(m => m.upper != null).map(m => ` 0 <= ${m.name} <= ${m.upper}`),
     'End'];
   let res;
@@ -131,7 +133,7 @@ function cheapestRoll({ E, target, craft, solvent, start = [1, 'Common'], sell =
     else s.used += n * m.rr.scrap * scale;
   }
   for (const t of Object.keys(tiers)) tiers[t].worth = Math.abs(res.Rows.find(r => r.Name === `scrap_${t}`)?.Dual ?? 0);
-  const first = start[0] === 1 ? crafts[1] : 0;  // a fresh chain pays its T1 craft
+  const first = fresh ? crafts[1] : 0;  // a fresh chain pays its T1 craft
   return { cost: first + res.ObjectiveValue, moves, x, tiers };
 }
 

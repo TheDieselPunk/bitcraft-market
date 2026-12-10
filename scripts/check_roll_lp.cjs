@@ -24,5 +24,11 @@ const fs = require('fs'), path = require('path'), vm = require('vm'), assert = r
   near(roll({ E: 2, target: 'Uncommon', start: [2, 'Uncommon'] }).cost, 0, 'already done');
   assert.strictEqual(roll({ E: 2, target: 'Uncommon', start: [1, 'Uncommon'] }), null, 'invalid start');
 
+  // 10 T2 scrap on hand covers one T2 Common reroll stream: from a held T2 Common, rerolling until Uncommon
+  // uses 10 scrap on average and no crafts, so it costs nothing (free solvent here).
+  near(roll({ E: 2, target: 'Uncommon', start: [2, 'Common'], scrapStock: { 2: 10 } }).cost, 0, 'scrap on hand');
+  // A held T1 isn't crafted again: 200 for the upgrade, then the plan above costs 300 * 11/4 per later chain.
+  near(roll({ E: 2, target: 'Uncommon', start: [1, 'Common'], fresh: false }).cost, plan.cost - 100, 'held T1');
+
   console.log('roll_lp.js: all checks pass');
 })().catch(e => { console.error(e.message); process.exit(1); });
