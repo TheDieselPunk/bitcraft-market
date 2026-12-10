@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Armor Upgrades — Bitcraft</title>
+  <script src="/roll_lp.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -170,12 +171,16 @@
     <div class="card">
       <div class="card-title">How the verdict works</div>
       <div class="legend">
-        <div><span class="verdict v-good">Good deal</span> under 85% of the going rate</div>
-        <div><span class="verdict v-fair">Fair</span> 85–115% of the going rate</div>
-        <div><span class="verdict v-over">Overpriced</span> over 115% of the going rate</div>
+        <div><span class="verdict v-good">Good deal</span> under 85% of the cheapest other way</div>
+        <div><span class="verdict v-fair">Fair</span> 85–115%</div>
+        <div><span class="verdict v-over">Overpriced</span> over 115%</div>
       </div>
-      <p class="hint" style="margin-top:10px">The going rate is the median of that piece's sell listings in the selected regions.
-        It needs at least 3 listings; with fewer, there's no estimate.</p>
+      <p class="hint" style="margin-top:10px"><b>Cheapest other way</b> is the lower of the going rate and rolling the piece
+        yourself. The going rate is the median of that piece's sell listings in the selected regions (at least 3 listings).</p>
+      <p class="hint"><b>Cost to roll</b> is the expected hex to craft the piece up from T1, upgrading, rerolling and
+        scrapping as cheaply as possible (same odds as Tool Rerolling). Reroll scrap is never bought: it comes from pieces
+        the plan scraps, including Leather or Woven pieces of any slot crafted just to scrap, since every armor piece at a
+        tier shares one scrap pool. Plated and Duelist pieces share it too but aren't counted.</p>
       <p class="hint">Coins / +1% compares upgrades across tiers: the cheapest price divided by the speed gained
         over your best piece of that set and slot.</p>
     </div>
@@ -211,11 +216,63 @@ function goingRate(orders) {
 }
 
 function verdictFor(price, rate) {
-  if (rate == null) return { cls: 'v-none', label: 'No estimate', why: `Fewer than ${MIN_LISTINGS} listings in the selected regions.` };
+  if (rate == null) return { cls: 'v-none', label: 'No estimate', why: `Fewer than ${MIN_LISTINGS} listings in the selected regions, and the materials to roll it have no listings.` };
   const r = price / rate;
   if (r < 0.85) return { cls: 'v-good', label: 'Good deal', r };
   if (r <= 1.15) return { cls: 'v-fair', label: 'Fair', r };
   return { cls: 'v-over', label: 'Overpriced', r };
+}
+
+// ── Cost to roll (roll_lp.js) ───────────────────────────────────────────────
+//
+// Each piece is crafted from the previous tier's piece plus materials; T1 from materials alone.
+// Leather sets use leather (+ ingots), Woven sets cloth (+ leather), by slot. Checked against all 900
+// Leather and Woven craft recipes in the game data.
+
+const INGOT   = ['1050001', '2050001', '3050001', '4050001', '5050001', '6050001', '1899017490', '1464752960', '445742898', '2069757207'];
+const LEATHER = ['1070004', '2070004', '3070004', '4070004', '5070004', '6070004', '806992520', '1743778001', '1580025475', '711364475'];
+const CLOTH   = ['1090002', '2090002', '3090002', '4090002', '5090002', '6090002', '1610800379', '136406464', '282660928', '35270576'];
+const SLOT_QTY = { belt: [2, 0], feet: [2, 0], hands: [1, 0], head: [4, 1], legs: [4, 1], torso: [5, 2] };
+const SLOT_SCRAP = { belt: 1, feet: 1, hands: 1, head: 3, legs: 3, torso: 5 };  // scrap given and rerolls' scrap, ×
+
+let ingredientOrders = {};  // /api/market_batch items
+const ready = Promise.all([
+  fetch('/api/market_batch').then(r => r.ok ? r.json() : { items: {} }).catch(() => ({ items: {} }))
+    .then(b => { ingredientOrders = b.items || {}; }),
+  loadRollSolver(),
+]);
+
+/** Median listing of an ingredient in the selected regions. */
+function ingredientPrice(id) {
+  const p = (ingredientOrders[id] || []).filter(regionOk).map(o => o.price).sort((a, b) => a - b);
+  if (!p.length) return null;
+  const mid = Math.floor(p.length / 2);
+  return p.length % 2 ? p[mid] : (p[mid - 1] + p[mid]) / 2;
+}
+
+function pieceCraft(set, slot, t) {
+  const [main, second] = set === 'Leather' ? [LEATHER, INGOT] : [CLOTH, LEATHER];
+  const [a, b] = SLOT_QTY[slot];
+  const pa = ingredientPrice(main[t - 1]), pb = b ? ingredientPrice(second[t - 1]) : 0;
+  return pa == null || pb == null ? null : a * pa + b * pb;
+}
+
+const rollCache = new Map();  // cleared each render
+
+function rollCost(set, slot, tier, rarity) {
+  const key = `${set}|${slot}|${tier}|${rarity}`;
+  if (!rollCache.has(key)) {
+    const factories = [];
+    for (const fs of ['Leather', 'Woven']) for (const fl of Object.keys(SLOT_QTY)) {
+      if (fs !== set || fl !== slot) factories.push({ craft: t => pieceCraft(fs, fl, t), scale: SLOT_SCRAP[fl] / SLOT_SCRAP[slot] });
+    }
+    const plan = rollSolver && cheapestRoll({
+      E: tier, target: rarity, craft: t => pieceCraft(set, slot, t),
+      solvent: t => rollSolventCost(ROLL_SOLVENT_IDS[t], ingredientPrice), factories,
+    });
+    rollCache.set(key, plan ? plan.cost : null);
+  }
+  return rollCache.get(key);
 }
 
 function fmtCost(n) {
@@ -234,6 +291,7 @@ function esc(s) {
 function render() {
   const box = document.getElementById('results');
   if (!upgrades) return;
+  rollCache.clear();
   const onlyGood = document.getElementById('only-good').checked;
   const setFilter = document.getElementById('set-filter').value;
 
@@ -244,7 +302,7 @@ function render() {
     const curText = cur
       ? `<span class="q-${cur.rarity}">${esc(cur.rarity)}</span> ${esc(cur.name)} · ${fmtPct(cur.value)}`
       : 'none owned';
-    rows += `<tr class="type-row"><td colspan="8"><span class="tname">${g.set} ${SLOT_LABEL[g.slot]}</span>
+    rows += `<tr class="type-row"><td colspan="9"><span class="tname">${g.set} ${SLOT_LABEL[g.slot]}</span>
       <span class="tmeta">You have: ${curText}</span>
       <span class="tmeta">${STAT_LABEL[g.stat]}</span></td></tr>`;
 
@@ -254,17 +312,20 @@ function render() {
       if (orders.length === 0) continue;
       const best = orders[0];
       const rate = goingRate(orders);
-      const v = verdictFor(best.price, rate);
+      const roll = rollCost(g.set, g.slot, c.tier, c.rarity);
+      const other = rate == null ? roll : roll == null ? rate : Math.min(rate, roll);
+      const v = verdictFor(best.price, other);
       if (v.cls === 'v-good') good++;
       if (onlyGood && v.cls !== 'v-good') continue;
       groupRows++; shown++;
       const gain = c.value - (cur ? cur.value : 0);
-      const pct = v.r != null ? `<span class="sub-label">${Math.round(v.r * 100)}% of going rate</span>` : '';
+      const pct = v.r != null ? `<span class="sub-label">${Math.round(v.r * 100)}% of cheapest other way</span>` : '';
       rows += `<tr>
         <td><span class="q-${c.rarity}">${esc(c.rarity)}</span> ${esc(c.name)}<span class="sub-label">T${c.tier}</span></td>
         <td class="num">${fmtPct(c.value)}<span class="gain">+${fmtPct(gain)}</span></td>
         <td class="num">${fmtCost(best.price)}${orders.length > 1 ? `<span class="sub-label">${orders.length} listings</span>` : ''}</td>
         <td class="num">${fmtCost(rate)}</td>
+        <td class="num">${fmtCost(roll)}</td>
         <td class="num">${fmtCost(best.price / (gain * 100))}</td>
         <td><span class="verdict ${v.cls}" title="${esc(v.why || '')}">${v.label}</span>${pct}</td>
         <td>${esc(best.regionName)}<span class="sub-label">${esc(best.claimName)}</span></td>
@@ -272,14 +333,14 @@ function render() {
       </tr>`;
     }
     if (groupRows === 0) {
-      rows += `<tr class="empty-row"><td colspan="8">${onlyGood ? 'No good deals' : 'No better listings'} in the selected regions.</td></tr>`;
+      rows += `<tr class="empty-row"><td colspan="9">${onlyGood ? 'No good deals' : 'No better listings'} in the selected regions.</td></tr>`;
     }
   }
 
   box.innerHTML = `<div class="table-wrap"><table>
     <thead><tr>
       <th>Piece</th><th class="num">Speed</th><th class="num">Cheapest</th><th class="num">Going rate</th>
-      <th class="num">Coins / +1%</th><th>Verdict</th><th>Region · claim</th><th>Seller</th>
+      <th class="num">Cost to roll</th><th class="num">Coins / +1%</th><th>Verdict</th><th>Region · claim</th><th>Seller</th>
     </tr></thead>
     <tbody>${rows}</tbody></table></div>`;
 
@@ -308,7 +369,7 @@ async function loadPlayer() {
   btn.disabled = true;
   setStatus('Checking gear and market listings…');
   try {
-    const res = await fetch('/api/armor_upgrades?' + new URLSearchParams({ username }));
+    const [res] = await Promise.all([fetch('/api/armor_upgrades?' + new URLSearchParams({ username })), ready]);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     upgrades = data;

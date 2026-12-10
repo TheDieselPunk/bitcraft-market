@@ -16,6 +16,7 @@
     { "src": "app.js",              "use": "@vercel/static" },
     { "src": "equipment_sim.html",  "use": "@vercel/static" },
     { "src": "equipment_sets.js",   "use": "@vercel/static" },
+    { "src": "roll_lp.js",          "use": "@vercel/static" },
     { "src": "chain_calc.html",     "use": "@vercel/static" },
     { "src": "tool_rolling.html",          "use": "@vercel/static" },
     { "src": "tool_rolling_rerolling.html", "use": "@vercel/static" },

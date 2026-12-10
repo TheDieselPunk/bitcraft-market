@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Tool Rolling + Rerolling — Bitcraft</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4/dist/chart.umd.min.js"></script>
+  <script src="/roll_lp.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -277,11 +278,10 @@
               <th class="num">Leather</th>
               <th class="num">Cost/craft</th>
               <th class="num">Tier total cost</th>
-              <th class="num" id="recraft-col-hdr">Recraft cost</th>
             </tr>
           </thead>
           <tbody id="results-body">
-            <tr><td colspan="11" style="text-align:center;color:var(--fg-dim);padding:24px">Loading prices…</td></tr>
+            <tr><td colspan="10"style="text-align:center;color:var(--fg-dim);padding:24px">Loading prices…</td></tr>
           </tbody>
         </table>
       </div>
@@ -335,6 +335,27 @@
         </table>
       </div>
       <p id="recraft-note" style="font-size:11px;color:var(--fg-dim);margin-top:10px;line-height:1.6"></p>
+    </div>
+
+    <!-- ── Reroll economics ── -->
+    <div class="card" id="plan-card" style="display:none">
+      <div class="card-title" id="plan-title">Reroll Economics</div>
+      <p class="hint" id="plan-summary"></p>
+      <p class="hint">Times each move is made per finished tool.</p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Holding</th>
+              <th class="num">Upgrade</th>
+              <th class="num">Reroll</th>
+              <th class="num">Scrap</th>
+            </tr>
+          </thead>
+          <tbody id="plan-body"></tbody>
+        </table>
+      </div>
+      <p id="plan-note" style="font-size:11px;color:var(--fg-dim);margin-top:10px;line-height:1.6"></p>
     </div>
 
     <div class="card" id="chart-card-curve">
@@ -1044,42 +1065,6 @@ function computeSolventCost(tier) {
 }
 
 /**
- * Find the cheapest recraft option at a given tier that can produce targetQuality.
- * Returns { scrap, solvents, p, nAttempts, totalCost, partial } or null.
- * partial=true means scrap price was missing; totalCost is solvent-only cost (minimum).
- */
-function bestReCraftToQuality(tier, targetQuality, confPct) {
-  if (tier < 2) return null;
-  const opts = RECRAFT_TIERS[tier] ?? [];
-  const solventData = computeSolventCost(tier);
-  if (!solventData) return null;
-  const s = SOLVENT_DATA[tier];
-  const scrapPrice = s?.scrapId ? computePrice(s.scrapId) : null;
-
-  let best = null;
-  for (const [sc, sv] of opts) {
-    const dist = RECRAFT_DIST[sc];
-    if (!dist) continue;
-    const entry = dist.find(e => e.q === targetQuality);
-    if (!entry || entry.p <= 0) continue;
-
-    const nAttempts = Math.ceil(Math.log(1 - confPct / 100) / Math.log(1 - entry.p));
-    const solventPart = sv * solventData.solventCost;
-    const partial = scrapPrice == null;
-    const totalCost = partial
-      ? nAttempts * solventPart
-      : nAttempts * (sc * scrapPrice + solventPart);
-
-    if (best === null
-        || (!best.partial && totalCost < best.totalCost)
-        || (best.partial && partial && totalCost < best.totalCost)) {
-      best = { scrap: sc, solvents: sv, p: entry.p, nAttempts, totalCost, partial };
-    }
-  }
-  return best;
-}
-
-/**
  * Compute the cost of one recraft attempt at a given tier.
  * scrapQty × scrapPrice + solventQty × solventCost
  * Returns null if prices unavailable.
@@ -1099,6 +1084,74 @@ function computeReCraftAttemptCost(tier, scrapQty, solventQty) {
     scrapPrice,
     perSolvent:  solventData.solventCost,
   };
+}
+
+// ── Reroll economics: cheapest plan with self-made scrap ─────────────────────
+//
+// You hold a tool (tier, quality) and can upgrade it, reroll it at its tier (uses it plus scrap and
+// solvents; a miss gives it back, same odds as an upgrade), or scrap it and start a new chain.
+// Scrap is never bought: each tier's rerolls may only use scrap from tools you scrapped at that tier.
+// That balance makes it a linear program; plans may mix moves (reroll some T2 Commons, scrap others).
+// Variables count how often each move is made per finished tool. Hex goes on crafts and solvents only.
+
+const SCRAP_YIELD = ROLL_SCRAP_YIELD;
+
+/** Cheapest plan per finished (E, ≥target) tool, or null if a craft can't be priced (roll_lp.js). */
+function bestPlan(E, target, withRerolls) {
+  for (let t = 1; t <= E; t++) if (!hasPrices(t)) return null;
+  return cheapestRoll({ E, target, craft: costPerCraft, solvent: t => computeSolventCost(t)?.solventCost ?? null, rerolls: withRerolls });
+}
+
+function updatePlanCard(E, target) {
+  const card = document.getElementById('plan-card');
+  if (!E || !target) { card.style.display = 'none'; return; }
+  card.style.display = '';
+  document.getElementById('plan-title').textContent = `Reroll Economics — ${target} ${STEP_DATA[E].tool}`;
+  const body = document.getElementById('plan-body'), summary = document.getElementById('plan-summary');
+  body.innerHTML = '';
+  if (!rollSolver) {
+    summary.textContent = 'Loading the solver…';
+    loadRollSolver().then(ok => ok ? calculate() : (summary.textContent = 'Could not load the solver (cdn.jsdelivr.net).'));
+    return;
+  }
+  const base = bestPlan(E, target, false), plan = bestPlan(E, target, true);
+  if (!base || !plan) {
+    summary.textContent = 'Some crafting ingredients have no listings in the selected regions.';
+    return;
+  }
+  const saved = base.cost - plan.cost;
+  const scrapLine = Object.entries(plan.tiers).filter(([, s]) => s.used > 0.05)
+    .map(([t, s]) => `T${t}: ${fmt(s.used)} ${SOLVENT_DATA[t].scrapName} from ${fmt(s.made)} made` +
+      (s.worth > 0.5 ? ` (worth ${fmtCost(s.worth)} each to you)` : ' (spare)')).join('; ');
+  summary.innerHTML =
+    `Expected hex per ${target} tool: <strong>${fmtCost(base.cost)}</strong> rolling only (best filters) → ` +
+    `<strong style="color:${saved > 0.5 ? 'var(--green)' : 'inherit'}">${fmtCost(plan.cost)}</strong> with rerolls` +
+    (saved > 0.5 ? ` (${(100 * saved / base.cost).toFixed(1)}% less). Scrap per tool, all from your own discards — ${scrapLine}.`
+                 : ' — rerolling does not pay at these prices.');
+
+  // One row per held tool the plan reaches: how often each move is made per finished tool.
+  const byState = {};
+  for (const m of plan.moves) {
+    const n = plan.x[m.name];
+    if (n < 0.005) continue;
+    (byState[`${m.t}|${m.q}`] ??= { t: m.t, q: m.q })[m.a] = { n, rr: m.rr };
+  }
+  for (const s of Object.values(byState).sort((a, b) => a.t - b.t || QUALITIES.indexOf(a.q) - QUALITIES.indexOf(b.q))) {
+    const cell = k => s[k] ? fmt(s[k].n, s[k].n < 10 ? 2 : 0) : '<span style="color:var(--fg-dim)">—</span>';
+    const rr = s.reroll?.rr;
+    const tr = document.createElement('tr');
+    if (rr) tr.classList.add('recraft-target');
+    tr.innerHTML = `
+      <td><span class="tier-label">T${s.t}</span> ${qBadge(s.q)}</td>
+      <td class="num">${cell('upgrade')}</td>
+      <td class="num">${cell('reroll')}${rr ? `<span class="sub-label">${rr.scrap} scrap + ${rr.solv} solvent · ${(rr.p * 100).toFixed(2)}%</span>` : ''}</td>
+      <td class="num">${cell('scrap')}${s.scrap && s.t > 1 ? `<span class="sub-label">${fmt(s.scrap.n * SCRAP_YIELD[s.q])} scrap</span>` : ''}</td>`;
+    body.appendChild(tr);
+  }
+  document.getElementById('plan-note').textContent =
+    'Counts are averages per finished tool, not the confidence totals above. Scrap is never bought or sold: each tier\'s ' +
+    'rerolls use only scrap from tools you scrapped at that tier. A scrap\'s worth to you is what one more would save; ' +
+    'selling a tool beats scrapping it only above its scrap yield × that worth. Rerolls at tiers whose solvent has no price are left out.';
 }
 
 // ── Solvent card ──────────────────────────────────────────────────────────────
@@ -1225,8 +1278,8 @@ function updateReCraftCard(targetTier, targetQuality, confPct) {
   const noPrices      = !solventData;
 
   hint.textContent =
-    `Each attempt recrafts the T${targetTier} tool from scratch at that quality tier. ` +
-    `Highlighted rows can produce ${targetQuality}. Scrap price: ` +
+    `Each attempt consumes a T${targetTier} tool of the first listed quality; a miss gives it back unchanged. ` +
+    `Highlighted rows step up into ${targetQuality}. Scrap price: ` +
     (scrapPrice != null ? `${fmtCost(scrapPrice)} ea (${s.scrapName}).` : `no market data for ${s?.scrapName ?? 'tool scrap'}.`);
 
   tbody.innerHTML = '';
@@ -1239,7 +1292,7 @@ function updateReCraftCard(targetTier, targetQuality, confPct) {
     const visibleDist = dist.filter(e => tierQuals.includes(e.q));
 
     // Probability of hitting the target quality in one recraft attempt
-    const targetEntry = visibleDist.find(e => e.q === targetQuality);
+    const targetEntry = dist[1]?.q === targetQuality ? dist[1] : null;
     const pTarget     = targetEntry ? targetEntry.p : 0;
 
     // Is the target quality reachable by this recraft option?
@@ -1286,13 +1339,13 @@ function updateReCraftCard(targetTier, targetQuality, confPct) {
   const bestRelevant = filteredOpts
     .filter(([sc]) => {
       const d = RECRAFT_DIST[sc];
-      return d && d.some(e => e.q === targetQuality && e.p > 0);
+      return d && d[1]?.q === targetQuality;
     })
     .map(([sc, sv]) => {
       const costData = (scrapPrice != null && solventData)
         ? computeReCraftAttemptCost(targetTier, sc, sv)
         : null;
-      const pT = RECRAFT_DIST[sc]?.find(e => e.q === targetQuality)?.p ?? 0;
+      const pT = RECRAFT_DIST[sc]?.[1]?.q === targetQuality ? RECRAFT_DIST[sc][1].p : 0;
       const att = pT > 0
         ? Math.ceil(Math.log(1 - confPct / 100) / Math.log(1 - pT))
         : null;
@@ -1303,17 +1356,17 @@ function updateReCraftCard(targetTier, targetQuality, confPct) {
 
   const canProduce = filteredOpts.some(([sc]) => {
     const d = RECRAFT_DIST[sc];
-    return d && d.some(e => e.q === targetQuality && e.p > 0);
+    return d && d[1]?.q === targetQuality;
   });
 
   if (bestRelevant.length > 0) {
     const best = bestRelevant[0];
     note.textContent =
-      `Cheapest recraft path to ${targetQuality} at ${confPct}% confidence: ` +
+      `Cheapest step up into ${targetQuality} at ${confPct}% confidence, per ${RECRAFT_DIST[best.scrap][0].q} tool you already hold: ` +
       `${best.scrap} scrap + ${best.solv} solvent${best.solv > 1 ? 's' : ''} per attempt × ${fmt(best.att)} attempts = ${fmtCost(best.total)}.`;
   } else if (canProduce) {
     note.textContent =
-      `Highlighted rows can produce ${targetQuality}, but ${s?.scrapName ?? 'tool scrap'} has no market listings — total cost cannot be calculated.`;
+      `Highlighted rows can produce ${targetQuality}, but ${s?.scrapName ?? 'tool scrap'} or ${s?.prefix ?? ''} Reforging Solvent can't be priced — total cost cannot be calculated.`;
   } else {
     note.textContent = `No recraft option at T${targetTier} can produce ${targetQuality}.`;
   }
@@ -1335,6 +1388,7 @@ function calculate() {
   // Always update solvent & recraft cards (they handle their own empty state)
   updateSolventCard(targetTier);
   updateReCraftCard(targetTier, targetQuality, confPct);
+  updatePlanCard(targetTier, targetQuality);
 
   if (!tierVal || !targetQuality) return;
 
@@ -1353,12 +1407,7 @@ function calculate() {
 
   let totCost = 0;
   let totCrafts = 0;
-  let cumCost = 0;
   const tierCostData = [];
-
-  // Update recraft column header with target quality
-  const rcHdr = document.getElementById('recraft-col-hdr');
-  if (rcHdr) rcHdr.textContent = `Recraft → ${targetQuality}`;
 
   for (let t = 1; t <= targetTier; t++) {
     const step    = STEP_DATA[t];
@@ -1372,7 +1421,6 @@ function calculate() {
     const missing  = !hasPrices(t);
 
     totCost   += tierCost;
-    cumCost   += tierCost;
     totCrafts += crafts;
     tierCostData.push({ t, label: `T${t}`, cost: tierCost, hasPrices: !missing });
 
@@ -1380,28 +1428,6 @@ function calculate() {
     const pRope    = missing ? null : computePrice(step.ropeId);
     const pPlank   = missing ? null : computePrice(step.plankId);
     const pLeather = missing ? null : computePrice(step.leatherId);
-
-    // Recraft column: cheapest option to hit targetQuality at this tier
-    const rcBest = bestReCraftToQuality(t, targetQuality, confPct);
-    const canRecraft = t >= 2 && (RECRAFT_TIERS[t] ?? []).some(([sc]) => {
-      const d = RECRAFT_DIST[sc];
-      return d && d.some(e => e.q === targetQuality && e.p > 0);
-    });
-    let rcCell;
-    if (!canRecraft) {
-      rcCell = `<td class="num" style="color:var(--fg-dim)">—</td>`;
-    } else if (!rcBest) {
-      rcCell = `<td class="num" style="color:var(--fg-dim);font-size:11px">no price</td>`;
-    } else {
-      // Green if recraft is cheaper than re-rolling the entire chain up to this tier
-      const cheaper = !rcBest.partial && cumCost > 0 && rcBest.totalCost < cumCost;
-      const costStr = `${rcBest.partial ? '≥' : ''}${fmtCost(rcBest.totalCost)}`;
-      const attStr  = `${rcBest.nAttempts}× @ ${(rcBest.p * 100).toFixed(2)}%`;
-      rcCell = `<td class="num" title="vs cumulative chain cost ${fmtCost(cumCost)}">
-        <span style="color:${cheaper ? 'var(--green)' : 'inherit'}">${costStr}</span>
-        <span class="sub-label">${attStr}</span>
-      </td>`;
-    }
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
@@ -1417,8 +1443,7 @@ function calculate() {
       <td class="num">${fmt(plank)}<span class="mat-name">${step.plank}</span>${pPlank != null ? `<span class="mat-price">${fmtCost(pPlank)} ea</span>` : ''}</td>
       <td class="num">${fmt(leather)}<span class="mat-name">${step.leather}</span>${pLeather != null ? `<span class="mat-price">${fmtCost(pLeather)} ea</span>` : ''}</td>
       <td class="num">${missing ? '—' : fmtCost(cpc)}</td>
-      <td class="num">${missing ? '—' : fmtCost(tierCost)}</td>
-      ${rcCell}`;
+      <td class="num">${missing ? '—' : fmtCost(tierCost)}</td>`;
     tbody.appendChild(tr);
   }
 
@@ -1433,8 +1458,7 @@ function calculate() {
     <td class="num"></td>
     <td class="num"></td>
     <td class="num">—</td>
-    <td class="num">${fmtCost(totCost)}</td>
-    <td class="num"></td>`;
+    <td class="num">${fmtCost(totCost)}</td>`;
   tbody.appendChild(totRow);
 
   updateCharts(pTarget, nChainsConf, confPct, tierCostData);
