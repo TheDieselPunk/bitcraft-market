@@ -1,0 +1,28 @@
+// Checks roll_lp.js against answers worked out by hand. Needs the `highs` npm package:
+//   npm install --no-save highs && node scripts/check_roll_lp.cjs
+const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert');
+
+(async () => {
+  const ctx = vm.createContext({});
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'roll_lp.js'), 'utf8') +
+    '\n;globalThis.useSolver = h => { rollSolver = h; };', ctx);
+  ctx.useSolver(await require('highs')());
+  const roll = opts => ctx.cheapestRoll({ craft: t => ({ 1: 100, 2: 200 })[t], solvent: () => 0, ...opts });
+  const near = (got, want, what) => assert(Math.abs(got - want) < 1e-6, `${what}: got ${got}, want ${want}`);
+
+  // T2 Uncommon, rolling only: each chain costs 100 + 200 and lands Uncommon 30% of the time.
+  near(roll({ E: 2, target: 'Uncommon', rerolls: false }).cost, 300 / 0.3, 'roll only');
+
+  // With free solvent: a T2 Common reroll needs 3 scrap at 30%, so 10 scrap per success, and a scrapped
+  // T2 Common gives 1. Rerolling a share f of the Commons needs 1 - f >= 10f, so f = 1/11 at best and
+  // a finished tool costs 300 / (0.3 + 0.7/11) = 300 * 11/4.
+  const plan = roll({ E: 2, target: 'Uncommon' });
+  near(plan.cost, 300 * 11 / 4, 'rerolls with own scrap');
+  near(plan.tiers[2].used, plan.tiers[2].made, 'scrap used = scrap made');
+
+  // A tool already at the target costs nothing more; one whose quality its tier can't hold is refused.
+  near(roll({ E: 2, target: 'Uncommon', start: [2, 'Uncommon'] }).cost, 0, 'already done');
+  assert.strictEqual(roll({ E: 2, target: 'Uncommon', start: [1, 'Uncommon'] }), null, 'invalid start');
+
+  console.log('roll_lp.js: all checks pass');
+})().catch(e => { console.error(e.message); process.exit(1); });

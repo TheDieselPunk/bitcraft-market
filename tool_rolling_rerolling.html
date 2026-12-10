@@ -129,9 +129,9 @@
     td { padding: 8px 12px; white-space: nowrap; }
     tbody tr.totals-row { border-top: 2px solid var(--border); background: var(--surface2); font-weight: 600; }
 
-    /* Recraft table highlight */
-    tbody tr.recraft-target { background: rgba(203,166,247,.07); }
-    tbody tr.recraft-target td:first-child { border-left: 3px solid var(--accent); }
+    /* Reroll row highlight */
+    tbody tr.reroll-row { background: rgba(203,166,247,.07); }
+    tbody tr.reroll-row td:first-child { border-left: 3px solid var(--accent); }
 
     .tier-label { font-weight: 600; }
     .sub-label  { color: var(--fg-dim); font-size: 11px; display: block; }
@@ -313,30 +313,6 @@
       <p id="solvent-note" style="font-size:11px;color:var(--fg-dim);margin-top:10px"></p>
     </div>
 
-    <!-- ── Recraft options ── -->
-    <div class="card" id="recraft-card" style="display:none">
-      <div class="card-title" id="recraft-title">Recraft Options — T?</div>
-      <p class="hint" id="recraft-hint"></p>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th class="num">Scrap</th>
-              <th class="num">Solvents</th>
-              <th>Output distribution</th>
-              <th class="num">Scrap cost</th>
-              <th class="num">Solvent cost</th>
-              <th class="num">Total/attempt</th>
-              <th class="num">Attempts @ <span id="recraft-conf">90</span>%</th>
-              <th class="num">Total cost @ <span id="recraft-conf2">90</span>%</th>
-            </tr>
-          </thead>
-          <tbody id="recraft-body"></tbody>
-        </table>
-      </div>
-      <p id="recraft-note" style="font-size:11px;color:var(--fg-dim);margin-top:10px;line-height:1.6"></p>
-    </div>
-
     <!-- ── Reroll economics ── -->
     <div class="card" id="plan-card" style="display:none">
       <div class="card-title" id="plan-title">Reroll Economics</div>
@@ -454,86 +430,56 @@ const Q_COLOR = {
 
 const STABILIZER_COST = 75; // fixed NPC price in Hex
 
-// Per-tier data for crafting Reforging Solvents.
+// Per-tier names for the solvent card and scrap (item ids: ROLL_SOLVENT_IDS in roll_lp.js).
 // Chemical Catalyst recipe: 2× Fish Oil + 10× cheapest-of-3 Seeds (market prices)
 // Reforging Solvent recipe:  1× Catalyst  + 1× Reforging Stabilizer (75 Hex NPC)
 const SOLVENT_DATA = {
-  2:  { prefix:'Simple',      solvId:'782755200',
-        fishOilId:'2110010',   fishOilName:'Simple Fish Oil',
-        seedIds:  ['2100005','2100008','2100015'],
+  2:  { prefix:'Simple',
+        fishOilName:'Simple Fish Oil',
         seedNames:['Simple Embergrain Seeds','Simple Starbulb Seeds','Simple Wispweave Seeds'],
-        catalystId:'283591176',  catalystName:'Simple Chemical Catalyst',
-        scrapId:'915605880',   scrapName:'Simple Tool Scrap' },
-  3:  { prefix:'Infused',     solvId:'1014472344',
-        fishOilId:'3110010',   fishOilName:'Infused Fish Oil',
-        seedIds:  ['3100005','3100008','3100015'],
+        catalystName:'Simple Chemical Catalyst',
+        scrapName:'Simple Tool Scrap' },
+  3:  { prefix:'Infused',
+        fishOilName:'Infused Fish Oil',
         seedNames:['Infused Embergrain Seeds','Infused Starbulb Seeds','Infused Wispweave Seeds'],
-        catalystId:'1020188259', catalystName:'Infused Chemical Catalyst',
-        scrapId:'1135256162',  scrapName:'Sturdy Tool Scrap' },
-  4:  { prefix:'Fine',        solvId:'1866006436',
-        fishOilId:'4110010',   fishOilName:'Fine Fish Oil',
-        seedIds:  ['4100005','4100008','4100015'],
+        catalystName:'Infused Chemical Catalyst',
+        scrapName:'Sturdy Tool Scrap' },
+  4:  { prefix:'Fine',
+        fishOilName:'Fine Fish Oil',
         seedNames:['Fine Embergrain Seeds','Fine Starbulb Seeds','Fine Wispweave Seeds'],
-        catalystId:'98643046',   catalystName:'Fine Chemical Catalyst',
-        scrapId:'1056554024',  scrapName:'Fine Tool Scrap' },
-  5:  { prefix:'Exquisite',   solvId:'1336640512',
-        fishOilId:'5110010',   fishOilName:'Exquisite Fish Oil',
-        seedIds:  ['5100005','5100008','5100015'],
+        catalystName:'Fine Chemical Catalyst',
+        scrapName:'Fine Tool Scrap' },
+  5:  { prefix:'Exquisite',
+        fishOilName:'Exquisite Fish Oil',
         seedNames:['Exquisite Embergrain Seeds','Exquisite Starbulb Seeds','Exquisite Wispweave Seeds'],
-        catalystId:'1030159712', catalystName:'Exquisite Chemical Catalyst',
-        scrapId:'378818464',   scrapName:'Exquisite Tool Scrap' },
-  6:  { prefix:'Peerless',    solvId:'479733233',
-        fishOilId:'6110010',   fishOilName:'Peerless Fish Oil',
-        seedIds:  ['6100005','6100008','6100015'],
+        catalystName:'Exquisite Chemical Catalyst',
+        scrapName:'Exquisite Tool Scrap' },
+  6:  { prefix:'Peerless',
+        fishOilName:'Peerless Fish Oil',
         seedNames:['Peerless Embergrain Seeds','Peerless Starbulb Seeds','Peerless Wispweave Seeds'],
-        catalystId:'389773215',  catalystName:'Peerless Chemical Catalyst',
-        scrapId:'945955998',   scrapName:'Peerless Tool Scrap' },
-  7:  { prefix:'Ornate',      solvId:'1639666736',
-        fishOilId:'793439431', fishOilName:'Ornate Fish Oil',
-        seedIds:  ['1008417993','2115422084','53729166'],
+        catalystName:'Peerless Chemical Catalyst',
+        scrapName:'Peerless Tool Scrap' },
+  7:  { prefix:'Ornate',
+        fishOilName:'Ornate Fish Oil',
         seedNames:['Ornate Embergrain Seeds','Ornate Starbulb Seeds','Ornate Wispweave Seeds'],
-        catalystId:'1569513170', catalystName:'Ornate Chemical Catalyst',
-        scrapId:'785195103',   scrapName:'Ornate Tool Scrap' },
-  8:  { prefix:'Pristine',    solvId:'2081179538',
-        fishOilId:'9679815',   fishOilName:'Pristine Fish Oil',
-        seedIds:  ['1024977657','757946117','2129960803'],
+        catalystName:'Ornate Chemical Catalyst',
+        scrapName:'Ornate Tool Scrap' },
+  8:  { prefix:'Pristine',
+        fishOilName:'Pristine Fish Oil',
         seedNames:['Pristine Embergrain Seeds','Pristine Starbulb Seeds','Pristine Wispweave Seeds'],
-        catalystId:'1359102754', catalystName:'Pristine Chemical Catalyst',
-        scrapId:'1571207479',  scrapName:'Pristine Tool Scrap' },
-  9:  { prefix:'Magnificent', solvId:'1047477197',
-        fishOilId:'1491156124',fishOilName:'Magnificent Fish Oil',
-        seedIds:  ['2120609742','1537113956','1530487215'],
+        catalystName:'Pristine Chemical Catalyst',
+        scrapName:'Pristine Tool Scrap' },
+  9:  { prefix:'Magnificent',
+        fishOilName:'Magnificent Fish Oil',
         seedNames:['Magnificent Embergrain Seeds','Magnificent Starbulb Seeds','Magnificent Wispweave Seeds'],
-        catalystId:'1527038072', catalystName:'Magnificent Chemical Catalyst',
-        scrapId:'1769663933',  scrapName:'Magnificent Tool Scrap' },
-  10: { prefix:'Flawless',    solvId:'214980690',
-        fishOilId:'1096168904',fishOilName:'Flawless Fish Oil',
-        seedIds:  ['1239830729','21938971','1181587439'],
+        catalystName:'Magnificent Chemical Catalyst',
+        scrapName:'Magnificent Tool Scrap' },
+  10: { prefix:'Flawless',
+        fishOilName:'Flawless Fish Oil',
         seedNames:['Flawless Embergrain Seeds','Flawless Starbulb Seeds','Flawless Wispweave Seeds'],
-        catalystId:'391105297',  catalystName:'Flawless Chemical Catalyst',
-        scrapId:'1083525875',  scrapName:'Flawless Tool Scrap' },
+        catalystName:'Flawless Chemical Catalyst',
+        scrapName:'Flawless Tool Scrap' },
 };
-
-// Quality distributions per scrap quantity (tier-invariant, from game data).
-// Same five options for every tool type.
-const RECRAFT_DIST = {
-    3: [{q:'Common',    p:0.70000},{q:'Uncommon',  p:0.30000}],
-    5: [{q:'Uncommon',  p:0.85000},{q:'Rare',      p:0.15000}],
-   15: [{q:'Rare',      p:0.92500},{q:'Epic',      p:0.07500}],
-   30: [{q:'Epic',      p:0.96250},{q:'Legendary', p:0.03750}],
-   50: [{q:'Legendary', p:0.98125},{q:'Mythic',    p:0.01875}],
-};
-
-// Recraft options available at each tier: [scrapQty, solventQty]
-// Each tier unlocks the option that rolls into its new top quality.
-const RECRAFT_TIERS = {
-  2:  [[3,1]],
-  3:  [[3,1],[5,1]],
-  4:  [[3,1],[5,1],[15,1]],
-  5:  [[3,1],[5,1],[15,1],[30,1]],
-  6:  [[3,1],[5,1],[15,1],[30,1],[50,2]],
-};
-for (const t of [7,8,9,10]) RECRAFT_TIERS[t] = RECRAFT_TIERS[6];
 
 // ── Market data ───────────────────────────────────────────────────────────────
 
@@ -1007,7 +953,7 @@ function readKeepSets(targetTier) {
  * or null if market prices are unavailable.
  */
 function computeSolventCost(tier) {
-  const s = SOLVENT_DATA[tier];
+  const s = SOLVENT_DATA[tier], ids = ROLL_SOLVENT_IDS[tier];
   if (!s) return null;
 
   // ── Option A: craft catalyst from Fish Oil + Seeds ──
@@ -1016,10 +962,10 @@ function computeSolventCost(tier) {
   let cheapestSeedPrice   = null;
   let cheapestSeedName    = null;
 
-  fishOilPrice = computePrice(s.fishOilId);
+  fishOilPrice = computePrice(ids.oil);
   if (fishOilPrice != null) {
-    for (let i = 0; i < s.seedIds.length; i++) {
-      const p = computePrice(s.seedIds[i]);
+    for (let i = 0; i < ids.seeds.length; i++) {
+      const p = computePrice(ids.seeds[i]);
       if (p != null && (cheapestSeedPrice == null || p < cheapestSeedPrice)) {
         cheapestSeedPrice = p;
         cheapestSeedName  = s.seedNames[i];
@@ -1031,7 +977,7 @@ function computeSolventCost(tier) {
   }
 
   // ── Option B: buy catalyst from market ──
-  const marketCatalystPrice = s.catalystId ? computePrice(s.catalystId) : null;
+  const marketCatalystPrice = computePrice(ids.cat);
 
   // Neither source available
   if (craftedCatalystCost == null && marketCatalystPrice == null) return null;
@@ -1061,28 +1007,6 @@ function computeSolventCost(tier) {
     craftedCatalystCost, marketCatalystPrice,
     catalystCost, catalystSource,
     solventCost,
-  };
-}
-
-/**
- * Compute the cost of one recraft attempt at a given tier.
- * scrapQty × scrapPrice + solventQty × solventCost
- * Returns null if prices unavailable.
- */
-function computeReCraftAttemptCost(tier, scrapQty, solventQty) {
-  const s = SOLVENT_DATA[tier];
-  if (!s) return null;
-
-  const scrapPrice  = s.scrapId ? (computePrice(s.scrapId) ?? 0) : 0;
-  const solventData = computeSolventCost(tier);
-  if (!solventData) return null;
-
-  return {
-    scrapCost:   scrapQty  * scrapPrice,
-    solventCost: solventQty * solventData.solventCost,
-    total:       scrapQty  * scrapPrice + solventQty * solventData.solventCost,
-    scrapPrice,
-    perSolvent:  solventData.solventCost,
   };
 }
 
@@ -1140,7 +1064,7 @@ function updatePlanCard(E, target) {
     const cell = k => s[k] ? fmt(s[k].n, s[k].n < 10 ? 2 : 0) : '<span style="color:var(--fg-dim)">—</span>';
     const rr = s.reroll?.rr;
     const tr = document.createElement('tr');
-    if (rr) tr.classList.add('recraft-target');
+    if (rr) tr.classList.add('reroll-row');
     tr.innerHTML = `
       <td><span class="tier-label">T${s.t}</span> ${qBadge(s.q)}</td>
       <td class="num">${cell('upgrade')}</td>
@@ -1239,139 +1163,6 @@ function updateSolventCard(targetTier) {
     : '');
 }
 
-// ── Recraft options card ──────────────────────────────────────────────────────
-
-function updateReCraftCard(targetTier, targetQuality, confPct) {
-  const card  = document.getElementById('recraft-card');
-  const title = document.getElementById('recraft-title');
-  const hint  = document.getElementById('recraft-hint');
-  const tbody = document.getElementById('recraft-body');
-  const note  = document.getElementById('recraft-note');
-
-  for (const el of document.querySelectorAll('.recraft-conf')) el.textContent = confPct;
-
-  if (!targetTier || !targetQuality) { card.style.display = 'none'; return; }
-
-  const tierQuals  = TIER_QUALITIES[targetTier] || [];
-  const options    = RECRAFT_TIERS[targetTier] || [];
-  const solventData = computeSolventCost(targetTier);
-  const s           = SOLVENT_DATA[targetTier];
-
-  card.style.display = '';
-  title.textContent  = `Recraft Options — T${targetTier} (${s?.prefix ?? ''})`;
-
-  // Filter: only show options whose distribution contains at least one quality
-  // achievable at this tier.
-  const filteredOpts = options.filter(([scrap]) => {
-    const dist = RECRAFT_DIST[scrap];
-    return dist && dist.some(e => tierQuals.includes(e.q));
-  });
-
-  if (filteredOpts.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="8" style="text-align:center;color:var(--fg-dim);padding:16px">No recraft options for this tier.</td></tr>`;
-    hint.textContent = '';
-    note.textContent = '';
-    return;
-  }
-
-  const scrapPrice    = s?.scrapId ? (computePrice(s.scrapId) ?? null) : null;
-  const noPrices      = !solventData;
-
-  hint.textContent =
-    `Each attempt consumes a T${targetTier} tool of the first listed quality; a miss gives it back unchanged. ` +
-    `Highlighted rows step up into ${targetQuality}. Scrap price: ` +
-    (scrapPrice != null ? `${fmtCost(scrapPrice)} ea (${s.scrapName}).` : `no market data for ${s?.scrapName ?? 'tool scrap'}.`);
-
-  tbody.innerHTML = '';
-
-  for (const [scrapQty, solventQty] of filteredOpts) {
-    const dist    = RECRAFT_DIST[scrapQty];
-    if (!dist) continue;
-
-    // Filter dist to qualities achievable at this tier
-    const visibleDist = dist.filter(e => tierQuals.includes(e.q));
-
-    // Probability of hitting the target quality in one recraft attempt
-    const targetEntry = dist[1]?.q === targetQuality ? dist[1] : null;
-    const pTarget     = targetEntry ? targetEntry.p : 0;
-
-    // Is the target quality reachable by this recraft option?
-    const isRelevant  = pTarget > 0;
-
-    // Cost per attempt
-    const costData = (scrapPrice != null && solventData)
-      ? computeReCraftAttemptCost(targetTier, scrapQty, solventQty)
-      : null;
-
-    // Attempts needed at confidence level, and total cost
-    const attemptsConf = (isRelevant && pTarget > 0)
-      ? Math.ceil(Math.log(1 - confPct / 100) / Math.log(1 - pTarget))
-      : null;
-    const totalConf = (costData && attemptsConf != null)
-      ? attemptsConf * costData.total
-      : null;
-
-    // Distribution display
-    const distHtml = visibleDist.map(e =>
-      `${(e.p * 100).toFixed(e.p >= 0.1 ? 2 : 3)}% ${qBadge(e.q)}`
-    ).join(' &nbsp;/&nbsp; ');
-
-    // Show solvent cost even when scrap price is missing
-    const solventPartial = solventData ? fmtCost(solventQty * solventData.solventCost) : null;
-    const scrapPartial   = (scrapPrice != null) ? fmtCost(scrapQty * scrapPrice) : null;
-
-    const tr = document.createElement('tr');
-    if (isRelevant) tr.classList.add('recraft-target');
-
-    tr.innerHTML = `
-      <td class="num"><strong>${fmt(scrapQty)}</strong><span class="mat-name">${s?.scrapName ?? ''}</span></td>
-      <td class="num">${solventQty}</td>
-      <td>${distHtml}</td>
-      <td class="num">${scrapPartial ?? '<span style="color:var(--fg-dim)">no listing</span>'}</td>
-      <td class="num">${solventPartial ?? '<span style="color:var(--fg-dim)">no data</span>'}</td>
-      <td class="num">${costData ? fmtCost(costData.total) : (solventPartial && !scrapPartial ? `≥${solventPartial}` : '—')}</td>
-      <td class="num">${attemptsConf != null ? fmt(attemptsConf) : (isRelevant ? '—' : '<span style="color:var(--fg-dim)">n/a</span>')}</td>
-      <td class="num">${totalConf != null ? fmtCost(totalConf) : (isRelevant ? '—' : '<span style="color:var(--fg-dim)">n/a</span>')}</td>`;
-    tbody.appendChild(tr);
-  }
-
-  // Summary note
-  const bestRelevant = filteredOpts
-    .filter(([sc]) => {
-      const d = RECRAFT_DIST[sc];
-      return d && d[1]?.q === targetQuality;
-    })
-    .map(([sc, sv]) => {
-      const costData = (scrapPrice != null && solventData)
-        ? computeReCraftAttemptCost(targetTier, sc, sv)
-        : null;
-      const pT = RECRAFT_DIST[sc]?.[1]?.q === targetQuality ? RECRAFT_DIST[sc][1].p : 0;
-      const att = pT > 0
-        ? Math.ceil(Math.log(1 - confPct / 100) / Math.log(1 - pT))
-        : null;
-      return { scrap: sc, solv: sv, costData, att, total: (costData && att) ? att * costData.total : null };
-    })
-    .filter(x => x.total != null)
-    .sort((a, b) => a.total - b.total);
-
-  const canProduce = filteredOpts.some(([sc]) => {
-    const d = RECRAFT_DIST[sc];
-    return d && d[1]?.q === targetQuality;
-  });
-
-  if (bestRelevant.length > 0) {
-    const best = bestRelevant[0];
-    note.textContent =
-      `Cheapest step up into ${targetQuality} at ${confPct}% confidence, per ${RECRAFT_DIST[best.scrap][0].q} tool you already hold: ` +
-      `${best.scrap} scrap + ${best.solv} solvent${best.solv > 1 ? 's' : ''} per attempt × ${fmt(best.att)} attempts = ${fmtCost(best.total)}.`;
-  } else if (canProduce) {
-    note.textContent =
-      `Highlighted rows can produce ${targetQuality}, but ${s?.scrapName ?? 'tool scrap'} or ${s?.prefix ?? ''} Reforging Solvent can't be priced — total cost cannot be calculated.`;
-  } else {
-    note.textContent = `No recraft option at T${targetTier} can produce ${targetQuality}.`;
-  }
-}
-
 // ── Calculate (render) ────────────────────────────────────────────────────────
 
 function calculate() {
@@ -1381,13 +1172,8 @@ function calculate() {
 
   const confPct = Math.max(1, Math.min(99, parseFloat(document.getElementById('confidence-pct').value) || 90));
 
-  // Update confidence display in recraft headers
-  document.getElementById('recraft-conf').textContent  = confPct;
-  document.getElementById('recraft-conf2').textContent = confPct;
-
-  // Always update solvent & recraft cards (they handle their own empty state)
+  // Always update the solvent and reroll cards (they handle their own empty state)
   updateSolventCard(targetTier);
-  updateReCraftCard(targetTier, targetQuality, confPct);
   updatePlanCard(targetTier, targetQuality);
 
   if (!tierVal || !targetQuality) return;

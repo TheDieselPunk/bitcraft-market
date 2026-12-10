@@ -236,11 +236,14 @@ const SLOT_QTY = { belt: [2, 0], feet: [2, 0], hands: [1, 0], head: [4, 1], legs
 const SLOT_SCRAP = { belt: 1, feet: 1, hands: 1, head: 3, legs: 3, torso: 5 };  // scrap given and rerolls' scrap, ×
 
 let ingredientOrders = {};  // /api/market_batch items
-const ready = Promise.all([
-  fetch('/api/market_batch').then(r => r.ok ? r.json() : { items: {} }).catch(() => ({ items: {} }))
-    .then(b => { ingredientOrders = b.items || {}; }),
-  loadRollSolver(),
-]);
+let pricesLoad = null;      // fetched on the first lookup: the batch costs ~140 BitJita calls
+loadRollSolver();
+
+function ready() {
+  pricesLoad ??= fetch('/api/market_batch').then(r => r.ok ? r.json() : { items: {} }).catch(() => ({ items: {} }))
+    .then(b => { ingredientOrders = b.items || {}; });
+  return Promise.all([pricesLoad, loadRollSolver()]);
+}
 
 /** Median listing of an ingredient in the selected regions. */
 function ingredientPrice(id) {
@@ -369,7 +372,7 @@ async function loadPlayer() {
   btn.disabled = true;
   setStatus('Checking gear and market listings…');
   try {
-    const [res] = await Promise.all([fetch('/api/armor_upgrades?' + new URLSearchParams({ username })), ready]);
+    const [res] = await Promise.all([fetch('/api/armor_upgrades?' + new URLSearchParams({ username })), ready()]);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     upgrades = data;
