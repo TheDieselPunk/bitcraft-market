@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Best Items — Bitcraft</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --bg: #1e1e2e; --surface: #2a2a3e; --surface2: #313244; --surface3: #3a3a50;
+      --accent: #cba6f7; --accent2: #89b4fa; --green: #a6e3a1; --yellow: #f9e2af; --red: #f38ba8;
+      --fg: #cdd6f4; --fg-dim: #6c7086; --border: #45475a;
+    }
+    body { background: var(--bg); color: var(--fg); font-family: 'Segoe UI', system-ui, sans-serif; font-size: 14px; min-height: 100vh; }
+    header { background: var(--surface); border-bottom: 1px solid var(--border); padding: 12px 24px; display: flex; align-items: center; gap: 16px; }
+    header h1 { font-size: 16px; color: var(--accent); font-weight: 700; }
+    header a  { color: var(--fg-dim); font-size: 12px; text-decoration: none; }
+    header a:hover { color: var(--fg); }
+    .nav-sep { color: var(--border); }
+    main { max-width: 1400px; margin: 0 auto; padding: 20px 24px; display: grid; grid-template-columns: 300px 1fr; gap: 20px; align-items: start; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 16px; margin-bottom: 14px; }
+    .card-title { font-size: 11px; color: var(--fg-dim); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 14px; font-weight: 600; }
+    .field { margin-bottom: 12px; }
+    .field label { display: block; font-size: 11px; color: var(--fg-dim); text-transform: uppercase; letter-spacing: .05em; margin-bottom: 5px; }
+    .field input, .field select { width: 100%; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 7px 10px; color: var(--fg); font-size: 13px; }
+    .field input:focus, .field select:focus { outline: none; border-color: var(--accent); }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .row { display: flex; gap: 8px; }
+    .row input { flex: 1; }
+    .check { display: flex; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 8px; }
+    .btn { background: var(--accent); color: #1e1e2e; border: none; border-radius: 6px; padding: 8px 16px; font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+    .btn:disabled { background: var(--border); color: var(--fg-dim); cursor: not-allowed; }
+    .btn-full { width: 100%; padding: 10px; font-size: 14px; }
+    .status { font-size: 12px; color: var(--fg-dim); margin-top: 8px; line-height: 1.5; }
+    .note { font-size: 12px; color: var(--fg-dim); line-height: 1.5; margin-bottom: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th { text-align: right; font-size: 11px; color: var(--fg-dim); text-transform: uppercase; letter-spacing: .04em; padding: 6px 8px; border-bottom: 1px solid var(--border); cursor: pointer; user-select: none; }
+    th:nth-child(-n+2) { text-align: left; }
+    th.sorted { color: var(--accent); }
+    td { padding: 6px 8px; border-bottom: 1px solid var(--surface2); text-align: right; font-variant-numeric: tabular-nums; }
+    td:nth-child(-n+2) { text-align: left; }
+    td.method { color: var(--fg-dim); font-size: 12px; max-width: 320px; }
+    tr:hover td { background: var(--surface2); }
+    .neg { color: var(--red); }
+    .warn { color: var(--yellow); cursor: help; }
+    .empty { color: var(--fg-dim); text-align: center; padding: 40px; }
+    #results { overflow-x: auto; }
+    @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1>💰 Best Items</h1>
+  <span class="nav-sep">|</span>
+  <a href="/">← Market Advisor</a>
+  <span class="nav-sep">|</span>
+  <a href="/chain_calc.html">⛓ Chain Calculator</a>
+  <span class="nav-sep">|</span>
+  <a href="/equipment_sim.html">⚙ Equipment Simulator</a>
+</header>
+
+<main>
+  <div>
+    <div class="card">
+      <div class="card-title">Player</div>
+      <div class="field">
+        <label for="username">Username</label>
+        <div class="row">
+          <input type="text" id="username" placeholder="BitJita username" spellcheck="false" />
+          <button class="btn" onclick="loadGear()">Load</button>
+        </div>
+      </div>
+      <div class="status" id="gear-status">Loads toolbelt, rings &amp; trinkets (crits), skill levels and best ship.</div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Session</div>
+      <div class="two-col">
+        <div class="field">
+          <label for="hours">Hours of work</label>
+          <input type="number" id="hours" value="8" min="0.5" step="0.5" />
+        </div>
+        <div class="field">
+          <label for="share">Market share %</label>
+          <input type="number" id="share" value="25" min="1" max="100" step="1"
+                 title="Share of the listings buyers took over the sales window that you'd get" />
+        </div>
+      </div>
+      <div class="field">
+        <label for="window">Sales window</label>
+        <select id="window">
+          <option value="1">Last day</option>
+          <option value="7" selected>Last 7 days</option>
+          <option value="30">Last 30 days</option>
+        </select>
+      </div>
+      <div class="two-col">
+        <div class="field">
+          <label for="gather-speed">Gather speed %</label>
+          <input type="number" id="gather-speed" value="0" step="1" />
+        </div>
+        <div class="field">
+          <label for="craft-speed">Craft speed %</label>
+          <input type="number" id="craft-speed" value="0" step="1" />
+        </div>
+        <div class="field">
+          <label for="move-speed">Move speed %</label>
+          <input type="number" id="move-speed" value="9.6" step="0.1" />
+        </div>
+        <div class="field">
+          <label for="node-min">Min between nodes</label>
+          <input type="number" id="node-min" value="0" min="0" step="0.5" title="Walking time between gathering nodes" />
+        </div>
+      </div>
+      <button class="btn btn-full" id="rank-btn" onclick="rankItems()" disabled>Rank items</button>
+      <div class="status" id="rank-status"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-title">Filter</div>
+      <label class="check"><input type="checkbox" id="hide-unpriced" checked onchange="render()"> Hide routes with unpriced ingredients</label>
+      <label class="check"><input type="checkbox" id="hide-negative" checked onchange="render()"> Hide instant-sale losses</label>
+      <div class="field">
+        <label for="min-sold">Min units sold in window</label>
+        <input type="number" id="min-sold" value="0" min="0" step="1" oninput="render()" />
+      </div>
+    </div>
+  </div>
+
+  <div class="card" id="results">
+    <div class="note">
+      Every item your gear can make, sized to the session and priced from a market snapshot refreshed every 6 hours.
+      <strong>Real</strong> is the liquidity-aware rate: your listings sell only your share of what buyers took over the
+      sales window; the rest goes into lower buy orders. <strong>Instant</strong> sells everything into buy orders now;
+      <strong>listed</strong> assumes every listing sells. Ingredients you can't gather are bought at the ask.
+    </div>
+    <div class="empty">Load a player, then rank.</div>
+  </div>
+</main>
+
+<script src="/equipment_sets.js"></script>
+<script>
+const CHUNK = 250;  // keeps each request well inside the function time limit
+let GEAR = null, TOTAL = 0, ROWS = [], SNAPSHOT = null, SORT = 'gph_real';
+
+const COLS = [
+  ['item', 'Item'], ['method', 'Route'], ['sold', 'Sold'],
+  ['qty', 'Qty'], ['hours', 'Hours'], ['ask', 'Ask'], ['bid', 'Bid'],
+  ['gph_real', 'Real /hr'], ['gph_instant', 'Instant /hr'], ['gph_listed', 'Listed /hr'],
+];
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function fmt(n) { return n == null || isNaN(n) ? '—' : Math.round(n).toLocaleString(); }
+const val = id => parseFloat(document.getElementById(id).value);
+
+// Gather/craft speed from the sets saved in the Equipment Simulator (as chain_calc.html does)
+for (const [type, key, id] of [['gathering', 'gatherSpeed', 'gather-speed'], ['crafting', 'craftSpeed', 'craft-speed']]) {
+  const set = (typeof EquipSets !== "undefined") && EquipSets.loadSet(type);
+  if (set) document.getElementById(id).value =
+    Math.round(EquipSets.computeStatsFromData(set.equippedItems, set.foodData, set.elixirData)[key] * 100);
+}
+document.getElementById('username').value = localStorage.getItem('bestItemsUser') || '';
+document.getElementById('username').addEventListener('keydown', e => { if (e.key === 'Enter') loadGear(); });
+
+async function loadGear() {
+  const username = document.getElementById('username').value.trim();
+  if (!username) return;
+  const status = document.getElementById('gear-status');
+  status.textContent = 'Loading…';
+  try {
+    const res  = await fetch(`/api/best_items?username=${encodeURIComponent(username)}`);
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || res.status);
+    GEAR = data.gear; TOTAL = data.total;
+    localStorage.setItem('bestItemsUser', username);
+    const tools = Object.entries(GEAR.tool_levels).length;
+    const sail  = GEAR.sailing.ship ? ` · ${GEAR.sailing.ship}, Sailing ${GEAR.sailing.level}` : '';
+    status.textContent = `Loaded ${data.name}: ${tools} tools${sail}`;
+    document.getElementById('rank-btn').disabled = false;
+  } catch (e) {
+    status.textContent = `Error: ${e.message}`;
+  }
+}
+
+async function rankItems() {
+  if (!GEAR) return;
+  const btn = document.getElementById('rank-btn');
+  const status = document.getElementById('rank-status');
+  btn.disabled = true;
+  const qs = `&gear=${encodeURIComponent(JSON.stringify(GEAR))}`
+    + `&hours=${val('hours') || 8}&share=${(val('share') || 25) / 100}`
+    + `&window=${document.getElementById('window').value}`
+    + `&gather_speed=${1 + (val('gather-speed') || 0) / 100}`
+    + `&craft_speed=${1 + (val('craft-speed') || 0) / 100}`
+    + `&move_speed=${1 + (val('move-speed') || 0) / 100}`
+    + `&node_min=${val('node-min') || 0}`;
+  const chunks = Math.ceil(TOTAL / CHUNK);
+  let done = 0, failed = 0;
+  status.textContent = `Ranking ${TOTAL.toLocaleString()} items… 0/${chunks}`;
+  async function fetchChunk(i) {
+    for (let attempt = 0; attempt < 2; attempt++) {  // one retry: cold starts and dropped connections
+      try {
+        const res  = await fetch(`/api/best_items?offset=${i * CHUNK}&limit=${CHUNK}${qs}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        SNAPSHOT = data.snapshot;
+        return data.items;
+      } catch { /* retry once */ }
+    }
+    failed++;
+    return [];
+  }
+  // Six requests at a time, the browser's per-host connection limit anyway
+  const parts = [], queue = [...Array(chunks).keys()];
+  await Promise.all(Array.from({ length: 6 }, async () => {
+    while (queue.length) {
+      const i = queue.shift();
+      parts[i] = await fetchChunk(i);
+      status.textContent = `Ranking ${TOTAL.toLocaleString()} items… ${++done}/${chunks}`;
+    }
+  }));
+  // One row per run: a sailing route shows up under every item it drops
+  const byRoute = new Map();
+  for (const r of parts.flat())
+    if (!byRoute.has(r.route) || r.gph_real > byRoute.get(r.route).gph_real) byRoute.set(r.route, r);
+  ROWS = [...byRoute.values()];
+  const age = SNAPSHOT ? ` · prices from ${new Date(SNAPSHOT).toLocaleString()}` : '';
+  status.textContent = `${ROWS.length.toLocaleString()} items you can make${age}`
+    + (failed ? ` · ${failed} of ${chunks} batches failed, results incomplete` : '');
+  btn.disabled = false;
+  render();
+}
+
+function sortBy(key) { SORT = key; render(); }
+
+function render() {
+  const box = document.getElementById('results');
+  const note = box.querySelector('.note').outerHTML;
+  if (!ROWS.length) { box.innerHTML = note + '<div class="empty">No results yet.</div>'; return; }
+  const hideUnpriced = document.getElementById('hide-unpriced').checked;
+  const hideNeg      = document.getElementById('hide-negative').checked;
+  const minSold      = val('min-sold') || 0;
+  const text = SORT === 'item' || SORT === 'method';
+  const rows = ROWS
+    .filter(r => !(hideUnpriced && r.unpriced.length) && !(hideNeg && r.gph_instant < 0) && (r.sold || 0) >= minSold)
+    .sort((a, b) => text ? String(a[SORT]).localeCompare(String(b[SORT])) : (b[SORT] ?? -Infinity) - (a[SORT] ?? -Infinity))
+    .slice(0, 200);
+  const num = (v, cls = '') => `<td class="${v < 0 ? 'neg' : ''} ${cls}">${fmt(v)}</td>`;
+  box.innerHTML = note + `<table><thead><tr>${COLS.map(([k, l]) =>
+      `<th class="${k === SORT ? 'sorted' : ''}" onclick="sortBy('${k}')">${l}</th>`).join('')}</tr></thead><tbody>`
+    + rows.map(r => `<tr>
+        <td>${escHtml(r.item)}${r.unpriced.length ? ` <span class="warn" title="Unpriced: ${escHtml(r.unpriced.join(', '))}">⚠</span>` : ''}</td>
+        <td class="method">${escHtml(r.method)}</td>
+        ${num(r.sold)}${num(r.qty)}<td>${r.hours.toFixed(1)}</td>${num(r.ask)}${num(r.bid)}
+        ${num(r.gph_real)}${num(r.gph_instant)}${num(r.gph_listed)}
+      </tr>`).join('')
+    + `</tbody></table>`;
+}
+</script>
+</body>
+</html>
