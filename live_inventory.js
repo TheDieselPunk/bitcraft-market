@@ -5,13 +5,14 @@
 //
 //   const feed = liveInventory(playerId, regionId, counts => ..., status => ...);   feed.stop();
 //   counts: {item_id: qty} over pockets, toolbelt and every bank/stash the player owns there (items only, no cargo)
+//   equipped: {item_id: qty} on the toolbelt alone (also in counts)
 //   status: 'connecting' | 'live' | 'retrying'
 
 const LIVE_RELAYS = [{ host: 'relay.bitcraftsync.app', portBase: 3000 }, { host: 'relay.bitjita.com' }];
 const LIVE_INV_COLS = ['entity_id', 'pockets', 'inventory_index', 'cargo_index', 'owner_entity_id', 'player_owner_entity_id'];
 
 function liveInventory(playerId, regionId, onCounts, onStatus = () => {}) {
-  const bags = new Map();   // entity_id → {item_id: qty}
+  const bags = new Map();   // entity_id → {items: {item_id: qty}, belt}
   let ws = null, fails = 0, stopped = false, timer = null;
 
   const url = i => {
@@ -57,14 +58,17 @@ function liveInventory(playerId, regionId, onCounts, onStatus = () => {}) {
       if (table.table_name !== 'inventory_state') continue;
       for (const u of table.updates || []) {
         for (const r of u.deletes || []) { const v = liveRow(r); if (v) bags.delete(String(v[0])); }
-        for (const r of u.inserts || []) { const v = liveRow(r); if (v) bags.set(String(v[0]), liveBagItems(v[1])); }
+        for (const r of u.inserts || []) { const v = liveRow(r); if (v) bags.set(String(v[0]), { items: liveBagItems(v[1]), belt: v[2] === 1 && String(v[4]) === String(playerId) }); }
         changed = true;
       }
     }
     if (!changed) return;
-    const counts = {};
-    for (const items of bags.values()) for (const [id, n] of Object.entries(items)) counts[id] = (counts[id] || 0) + n;
-    onCounts(counts);
+    const counts = {}, equipped = {};
+    for (const { items, belt } of bags.values()) for (const [id, n] of Object.entries(items)) {
+      counts[id] = (counts[id] || 0) + n;
+      if (belt) equipped[id] = (equipped[id] || 0) + n;   // the toolbelt is the player's inventory_index 1
+    }
+    onCounts(counts, equipped);
   }
 
   connect(0);

@@ -43,7 +43,8 @@ function loadRollSolver() {
  *   craft(t)   hex for one craft at tier t (null: can't be priced → no plan)
  *   solvent(t) hex for one Reforging Solvent at tier t (null: no rerolls at that tier)
  *   start      [tier, quality] held at the outset; default a fresh T1 craft, whose cost is included
- *   sell(t, q) optional hex a discarded piece sells for; at most one of each per finished piece
+ *   sell(t, q) optional hex a discarded piece sells for, or { price, p }: listed, it sells with chance p and is
+ *              scrapped if it doesn't; at most one of each listed per finished piece
  *   rerolls    false to roll only
  *   scale      scrap factor of the piece rolled (armor slot: 1, 3 or 5)
  *   factories  [{ craft(t), scale }]: other pieces that may be crafted up and scrapped into the same pool
@@ -70,8 +71,8 @@ function cheapestRoll({ E, target, craft, solvent, start = [1, 'Common'], sell =
       moves.push({ name: `x_${t}_${q}_${a}`, t, q, a, cost, inflow, ...extra });
     };
     add('scrap', crafts[1], [[1, 'Common', 1]]);  // starts the next chain
-    const sold = t > 1 && sell ? sell(t, q) : null;
-    if (sold > 0) add('sell', crafts[1] - sold, [[1, 'Common', 1]], { upper: 1 });
+    const s = t > 1 && sell ? sell(t, q) : null, sold = typeof s === 'number' ? { price: s, p: 1 } : s;
+    if (sold?.price > 0 && sold.p > 0) add('sell', crafts[1] - sold.p * sold.price, [[1, 'Common', 1]], { upper: 1, unsold: 1 - sold.p });
     if (t < E) {
       const p = ROLL_STEP_UP[q] ?? 0;
       add('upgrade', crafts[t + 1], [[t + 1, q, 1 - p], [t + 1, rollNextQ(q), p]]);
@@ -88,6 +89,7 @@ function cheapestRoll({ E, target, craft, solvent, start = [1, 'Common'], sell =
     term(sid(m.t, m.q), m.name, 1);
     for (const [row, p] of Object.entries(m.inflow)) term(row, m.name, -p);
     if (m.a === 'scrap' && m.t > 1) term(`scrap_${m.t}`, m.name, -ROLL_SCRAP_YIELD[m.q] * scale);
+    if (m.a === 'sell' && m.unsold > 0) term(`scrap_${m.t}`, m.name, -ROLL_SCRAP_YIELD[m.q] * scale * m.unsold);
     if (m.a === 'reroll') term(`scrap_${m.t}`, m.name, m.rr.scrap * scale);
   }
   // Factory chains: start any number at T1, upgrade, scrap into the pool; they never finish or reroll.

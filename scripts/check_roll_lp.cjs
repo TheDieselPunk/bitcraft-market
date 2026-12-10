@@ -30,5 +30,11 @@ const fs = require('fs'), path = require('path'), vm = require('vm'), assert = r
   // A held T1 isn't crafted again: 200 for the upgrade, then the plan above costs 300 * 11/4 per later chain.
   near(roll({ E: 2, target: 'Uncommon', start: [1, 'Common'], fresh: false }).cost, plan.cost - 100, 'held T1');
 
+  // Selling: a T2 Common sold for 50 offsets a scrapped chain's restart. Rolling only, a chain costs 300 and the
+  // 0.7 that land Common are sold once per finished tool: 300/0.3 - 50 (cap of one sale per finished tool).
+  near(roll({ E: 2, target: 'Uncommon', rerolls: false, sell: () => 50 }).cost, 300 / 0.3 - 50, 'sure sale');
+  // Listed with a 50% chance: worth 25 on average, and the unsold half is scrapped (no rerolls, so scrap is idle).
+  near(roll({ E: 2, target: 'Uncommon', rerolls: false, sell: () => ({ price: 50, p: 0.5 }) }).cost, 300 / 0.3 - 25, 'maybe sale');
+
   console.log('roll_lp.js: all checks pass');
 })().catch(e => { console.error(e.message); process.exit(1); });

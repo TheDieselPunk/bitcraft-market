@@ -275,7 +275,9 @@
     <div class="card" id="guide-card">
       <div class="card-title">Live Guide</div>
       <p class="hint">Follows your inventory live through the game's relay (containers in your current region) and says
-        what to do next for each goal. Prices come from the Market Pricing settings.</p>
+        what to do next for each goal. Prices come from the Market Pricing settings; a spare tool may be sold: to a buy order,
+        or listed at its 30-day average sale price, with the chance it sells within a week (last week's sales ÷ the
+        listings it competes with) and scrapped if it doesn't. At most one of each tier and quality per finished tool.</p>
       <div class="guide-row">
         <input type="text" id="guide-player" placeholder="Player name…" style="flex:1;min-width:140px">
         <button class="btn-refresh" id="guide-connect">Connect</button>
@@ -1437,15 +1439,16 @@ document.getElementById('btn-optimize').addEventListener('click', () => {
 // Up to three goals (tool type, tier, quality). For each, every held piece of that type is tried as the start
 // of the cheapest plan (roll_lp.js), with the scrap on hand as stock; the cheapest start's first move is the
 // next step. Pieces and scrap are given out goal by goal, so later goals don't count on what earlier ones use.
+// Equipped tools are never planned with: you need them to gather the materials.
 
 const GUIDE_GOALS = 3;
 const TOOL_SCRAP_IDS = { 1: '1959498183', 2: '915605880', 3: '1135256162', 4: '1056554024', 5: '378818464',
                          6: '945955998', 7: '785195103', 8: '1571207479', 9: '1769663933', 10: '1083525875' };
-let toolCatalog = null, liveCounts = null, liveFeed = null;
+let toolCatalog = null, toolSales = {}, liveCounts = null, liveEquipped = {}, liveFeed = null;
 let guideGoals = JSON.parse(localStorage.getItem('rerollGuideGoals') || '[]');
 
 const scrapName = t => t === 1 ? 'Rough Tool Scrap' : SOLVENT_DATA[t].scrapName;
-const toolName = (type, tier) => Object.values(toolCatalog.tools).find(x => x.type == type && x.tier === tier)?.name
+const toolName = (type, tier) => Object.values(toolCatalog.tools).find(x => x.type == type && x.tier === tier && x.rollable)?.name
   ?? `T${tier} ${toolCatalog.types[type]?.name}`;
 
 function buildGuideGoals() {
@@ -1489,7 +1492,7 @@ async function connectGuide() {
     if (!r.ok || p.error) { status.textContent = p.error || 'Player not found.'; return; }
     if (!p.region_id) { status.textContent = `${p.username}: region unknown, can't follow the live inventory.`; return; }
     const label = { connecting: 'connecting to the relay…', live: 'live', retrying: 'lost the relay, retrying…' };
-    liveFeed = liveInventory(p.player_id, p.region_id, counts => { liveCounts = counts; renderGuide(); },
+    liveFeed = liveInventory(p.player_id, p.region_id, (counts, equipped) => { liveCounts = counts; liveEquipped = equipped; renderGuide(); },
       st => { status.textContent = `${p.username} · region ${p.region_id} · ${label[st]}`; });
   } catch { status.textContent = 'Player lookup failed.'; }
 }
@@ -1522,13 +1525,23 @@ function renderGuide() {
 
   out.innerHTML = goals.map(g => {
     const E = +g.tier;
-    const held = Object.entries(liveCounts).map(([id, n]) => ({ id, n: n - (taken[id] || 0), ...toolCatalog.tools[id] }))
-      .filter(h => h.n > 0 && h.type == g.type && h.tier <= E && h.rarity);
-    const done = held.find(h => h.tier === E && QUALITIES.indexOf(h.rarity) >= QUALITIES.indexOf(g.q));
+    const owned = Object.entries(liveCounts).map(([id, n]) => ({ id, n: n - (taken[id] || 0), ...toolCatalog.tools[id] }))
+      .filter(h => h.n > 0 && h.type == g.type && h.tier <= E && h.rollable);
+    const done = owned.find(h => h.tier === E && QUALITIES.indexOf(h.rarity) >= QUALITIES.indexOf(g.q));
     if (done) { taken[done.id] = (taken[done.id] || 0) + 1; return box(g, `✓ Done — you hold a ${done.rarity} ${done.name}.`); }
+    // pieces to plan with: not on the toolbelt
+    const held = owned.map(h => ({ ...h, n: h.n - (liveEquipped[h.id] || 0) })).filter(h => h.n > 0);
+    const worn = owned.filter(h => liveEquipped[h.id]).map(h => `${h.rarity} ${h.name}`).join(', ');
     for (let t = 1; t <= E; t++) if (!hasPrices(t)) return box(g, 'Some crafting ingredients have no listings in the selected regions.');
 
-    const opts = { E, target: g.q, craft: costPerCraft, solvent, scrapStock: stock };
+    const sale = (t, q) => {
+      const v = toolSales[`${g.type}|${t}|${q}`];
+      if (!v) return null;
+      const p = Math.min(1, v.week / (v.listings + 1));   // chance a new listing sells within a week
+      if (v.bid && v.bid >= p * v.avg) return { price: v.bid, p: 1, bid: true };
+      return p > 0 ? { price: v.avg, p } : null;
+    };
+    const opts = { E, target: g.q, craft: costPerCraft, solvent, scrapStock: stock, sell: sale };
     let best = { h: null, plan: cheapestRoll(opts) };
     for (const h of held) {
       const plan = cheapestRoll({ ...opts, start: [h.tier, h.rarity], fresh: false });
@@ -1540,12 +1553,16 @@ function renderGuide() {
     // this goal's expected net scrap use comes out of the stock left for the next goals
     for (const [t, s] of Object.entries(plan.tiers)) stock[t] = Math.max(0, stock[t] - Math.max(0, s.used - s.made));
 
-    let step;
+    let step, mix = '';
     if (!h) {
       step = `Craft a T1 ${toolName(g.type, 1)}.<div class="need">${craftNeeds(1)}</div>`;
     } else {
       const at = plan.moves.filter(m => m.t === h.tier && m.q === h.rarity && m.a !== 'fscrap');
       const m = at.reduce((a, b) => plan.x[b.name] > plan.x[a.name] ? b : a);
+      // the plan may split a state's pieces between moves (a sale is capped at one per finished tool)
+      const used = at.filter(a => plan.x[a.name] > 1e-6), total = used.reduce((n, a) => n + plan.x[a.name], 0);
+      if (used.length > 1) mix = `<div class="need">Plan for ${h.rarity} T${h.tier}s: ` +
+        used.map(a => `${a.a} ${Math.round(100 * plan.x[a.name] / total)}%`).join(' · ') + '</div>';
       const piece = `${h.rarity} ${h.name}`;
       if (m.a === 'upgrade') {
         step = `Upgrade your ${piece} to T${h.tier + 1} (${(100 * (ROLL_STEP_UP[h.rarity] ?? 0)).toFixed(1)}% to step up to ${rollNextQ(h.rarity) ?? h.rarity}).` +
@@ -1556,21 +1573,29 @@ function renderGuide() {
                `${needLine(ROLL_SOLVENT_IDS[h.tier].solv, SOLVENT_DATA[h.tier].prefix + ' Reforging Solvent', m.rr.solv)}</div>`;
       } else {
         const gain = h.tier > 1 ? ` (+${SCRAP_YIELD[h.rarity]} ${scrapName(h.tier)})` : '';
-        step = `${m.a === 'sell' ? 'Sell' : 'Scrap'} your ${piece}${m.a === 'sell' ? '' : gain}, then craft a new T1 ${toolName(g.type, 1)}.` +
+        const sl = m.a === 'sell' && sale(h.tier, h.rarity);
+        step = `${!sl ? `Scrap your ${piece}${gain}` : sl.bid ? `Sell your ${piece} to the buy order at ${fmtCost(sl.price)}`
+          : `List your ${piece} at about ${fmtCost(sl.price)} (${Math.round(100 * sl.p)}% chance it sells within a week; scrap it if not)`}, then craft a new T1 ${toolName(g.type, 1)}.` +
                `<div class="need">${craftNeeds(1)}</div>`;
       }
     }
     const spare = held.filter(x => x !== h).map(x => `${x.n}× ${x.rarity} ${x.name}`).join(', ');
-    return box(g, `<strong>Next:</strong> ${step}` +
+    return box(g, `<strong>Next:</strong> ${step}${mix}` +
       `<div class="need">Expected hex to finish: ${fmtCost(plan.cost)}` +
-      (spare ? ` · Also holding: ${spare}` : '') + '</div>');
+      (spare ? ` · Also holding: ${spare}` : '') + (worn ? ` · Equipped (kept): ${worn}` : '') + '</div>');
   }).join('');
 }
 
 document.getElementById('guide-connect').addEventListener('click', connectGuide);
 document.getElementById('guide-player').addEventListener('keydown', e => { if (e.key === 'Enter') connectGuide(); });
-fetch('/data/tool_catalog.json').then(r => r.json()).then(c => {
+Promise.all(['/data/tool_catalog.json', '/data/market_snapshot.json'].map(u => fetch(u).then(r => r.json()))).then(([c, snap]) => {
   toolCatalog = c;
+  // 30-day average sale price by tool type, tier and quality
+  for (const [id, t] of Object.entries(c.tools)) {
+    const sold = snap.sales?.[id], bid = snap.books?.[id]?.bid;
+    if (t.rollable && (sold?.avg_30d || bid)) toolSales[`${t.type}|${t.tier}|${t.rarity}`] =
+      { avg: sold?.avg_30d || 0, week: sold?.units?.['7'] || 0, listings: t.price?.listings || 0, bid };
+  }
   buildGuideGoals();
   const saved = localStorage.getItem('lastUsername');
   if (saved) { document.getElementById('guide-player').value = saved; connectGuide(); }
