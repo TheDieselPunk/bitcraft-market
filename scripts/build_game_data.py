@@ -612,6 +612,56 @@ def build_node_activation(extraction_list, resource_list, item_by_id):
     return by_resource
 
 
+def expected_list_items(item_list):
+    """{item_id_str: expected quantity} from one roll of an item list."""
+    out = {}
+    for chance, p in possibility_chances(item_list):
+        for s in p.get('items', []):
+            out[str(s['item_id'])] = out.get(str(s['item_id']), 0) + chance * s.get('quantity', 1)
+    return out
+
+
+def build_fleeing_fish(extraction_list, interaction_list, conversion_list, item_list_by_id, item_by_id):
+    """
+    Build {resource_id_str -> {chance, catch, products}}: fish that flee an ocean node.
+
+    Fishing an ocean node can spawn a fleeing fish (a placeable, extraction recipe's
+    spawned_placeables). Catching it (its "Fish" interaction) gives a fish item that
+    converts (item_conversion_recipe_desc, no time or stamina) into an item list of
+    filets / oil / a rare scale: the same products as the node's cargo fish.
+
+    chance:   spawn chance per point of rod damage (per HP; per cast doesn't match the
+              BitcraftCV logs: ~90 catches/h at T2 against ~5 spawns/h per cast)
+    catch:    the fish item's name
+    products: {item_id: expected quantity per catch}
+    """
+    catch_by_placeable = {i['placeable_id']: i.get('output_item_stacks', []) for i in interaction_list
+                          if i.get('verb_phrase') == 'Fish'}
+    converts = {c['input_items'][0]['item_id']: c['output_item'] for c in conversion_list
+                if len(c.get('input_items', [])) == 1}
+    out = {}
+    for r in extraction_list:
+        for sp in r.get('spawned_placeables') or []:
+            stacks = catch_by_placeable.get(sp['placeable_id'])
+            if not stacks or not sp.get('chance'):
+                continue
+            products, names = {}, []
+            for s in stacks:
+                fish = item_by_id.get(s['item_id'], {})
+                conv = converts.get(s['item_id'])
+                wrapper = item_by_id.get(conv['item_id'], {}) if conv else {}
+                rolls = item_list_by_id.get(wrapper.get('item_list_id'))
+                if not rolls:
+                    continue  # knowledge unlocks and the like: nothing to sell
+                names.append(fish.get('name', str(s['item_id'])))
+                for iid, q in expected_list_items(rolls).items():
+                    products[iid] = products.get(iid, 0) + q * s.get('quantity', 1) * conv.get('quantity', 1)
+            if products:
+                out[str(r['resource_id'])] = {'chance': sp['chance'], 'catch': ', '.join(names),
+                                              'products': products}
+    return out
+
+
 def build_resource_max_health(resource_list):
     """Build {resource_id_str -> max_health} mapping."""
     result = {}
@@ -680,6 +730,13 @@ def main():
     node_activation = build_node_activation(extraction_list, resource_list, item_by_id)
     print(f'  {len(node_activation)} nodes that need bait/chum before gathering.')
 
+    print('Building fleeing_fish ...')
+    fleeing_fish = build_fleeing_fish(
+        extraction_list, to_list(fetch_json('placeable_interaction_desc.json')),
+        to_list(fetch_json('item_conversion_recipe_desc.json')), item_list_by_id, item_by_id
+    )
+    print(f'  {len(fleeing_fish)} ocean nodes that spawn fleeing fish.')
+
     print('Building cargo_by_item ...')
     cargo_by_item = build_cargo_by_item(
         crafting_list, cargo_extraction, extraction_by_item,
@@ -710,6 +767,7 @@ def main():
         'item_to_item_crafting': item_to_item_crafting,
         'resource_max_health':   resource_max_health,
         'node_activation':       node_activation,
+        'fleeing_fish':          fleeing_fish,
         'cargo_extraction':      cargo_extraction,
         'item_names':            item_names,
         'cargo_names':           cargo_names,
