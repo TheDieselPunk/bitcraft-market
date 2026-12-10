@@ -3,16 +3,19 @@
 // bitcraftsync first (BitJita's relay reads through it), BitJita's as backup; a dropped feed retries with backoff.
 // Only containers in the player's current region are seen: banks in other regions are not.
 //
-//   const feed = liveInventory(playerId, regionId, counts => ..., status => ...);   feed.stop();
+//   const feed = liveInventory(playerId, regionId, (counts, equipped, worn) => ..., status => ...);   feed.stop();
 //   counts: {item_id: qty} over pockets, toolbelt and every bank/stash the player owns there (items only, no cargo)
 //   equipped: {item_id: qty} on the toolbelt alone (also in counts)
+//   worn: {item_id: qty} of gear the player wears (equipment_state; not in counts)
 //   status: 'connecting' | 'live' | 'retrying'
 
 const LIVE_RELAYS = [{ host: 'relay.bitcraftsync.app', portBase: 3000 }, { host: 'relay.bitjita.com' }];
 const LIVE_INV_COLS = ['entity_id', 'pockets', 'inventory_index', 'cargo_index', 'owner_entity_id', 'player_owner_entity_id'];
+const LIVE_EQUIP_COLS = ['entity_id', 'equipment_slots'];
 
 function liveInventory(playerId, regionId, onCounts, onStatus = () => {}) {
   const bags = new Map();   // entity_id → {items: {item_id: qty}, belt}
+  let worn = {};
   let ws = null, fails = 0, stopped = false, timer = null;
 
   const url = i => {
@@ -29,6 +32,7 @@ function liveInventory(playerId, regionId, onCounts, onStatus = () => {}) {
     sock.onopen = () => sock.send(JSON.stringify({ Subscribe: { request_id: 1, query_strings: [
       `SELECT * FROM inventory_state WHERE owner_entity_id = ${playerId}`,          // pockets, toolbelt, wallet
       `SELECT * FROM inventory_state WHERE player_owner_entity_id = ${playerId}`,   // banks and stashes
+      `SELECT * FROM equipment_state WHERE entity_id = ${playerId}`,               // worn gear
     ] } }));
     sock.onmessage = e => message(sock, e.data);
     sock.onclose = () => {
@@ -52,9 +56,18 @@ function liveInventory(playerId, regionId, onCounts, onStatus = () => {}) {
     const initial = msg.InitialSubscription?.database_update;
     const update  = msg.TransactionUpdateLight?.update ?? msg.TransactionUpdate?.status?.Committed;
     if (!initial && !update) return;
-    if (initial) { bags.clear(); sock.gotData = true; fails = 0; onStatus('live'); }
+    if (initial) { bags.clear(); worn = {}; sock.gotData = true; fails = 0; onStatus('live'); }
     let changed = !!initial;
     for (const table of (initial || update).tables || []) {
+      if (table.table_name === 'equipment_state') {
+        // a slot is [contents, slot type]: shaped like a pocket, contents first
+        for (const u of table.updates || []) for (const r of u.inserts || []) {
+          const v = liveRow(r, LIVE_EQUIP_COLS);
+          if (v) worn = liveBagItems((Array.isArray(v[1]) ? v[1] : Object.values(v[1] || {})).map(sl => [0, (Array.isArray(sl) ? sl : Object.values(sl))[0]]));
+          changed = true;
+        }
+        continue;
+      }
       if (table.table_name !== 'inventory_state') continue;
       for (const u of table.updates || []) {
         for (const r of u.deletes || []) { const v = liveRow(r); if (v) bags.delete(String(v[0])); }
@@ -68,7 +81,7 @@ function liveInventory(playerId, regionId, onCounts, onStatus = () => {}) {
       counts[id] = (counts[id] || 0) + n;
       if (belt) equipped[id] = (equipped[id] || 0) + n;   // the toolbelt is the player's inventory_index 1
     }
-    onCounts(counts, equipped);
+    onCounts(counts, equipped, worn);
   }
 
   connect(0);
@@ -77,13 +90,13 @@ function liveInventory(playerId, regionId, onCounts, onStatus = () => {}) {
 
 // A row as an array in column order: BitJita's relay sends arrays, bitcraftsync's objects. Entity ids are too
 // big for JS numbers, so they are read as strings.
-function liveRow(r) {
+function liveRow(r, cols = LIVE_INV_COLS) {
   let v = r;
   if (typeof r === 'string') {
     try { v = JSON.parse(r.replace(/([:[,])(-?\d{16,})(?=[,}\]])/g, '$1"$2"')); } catch { return null; }
   }
   if (Array.isArray(v)) return v;
-  if (v && typeof v === 'object' && LIVE_INV_COLS.every(c => c in v)) return LIVE_INV_COLS.map(c => v[c]);
+  if (v && typeof v === 'object' && cols.every(c => c in v)) return cols.map(c => v[c]);
   return null;
 }
 

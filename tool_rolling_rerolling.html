@@ -1526,21 +1526,15 @@ function renderGuide() {
   out.innerHTML = goals.map(g => {
     const E = +g.tier;
     const owned = Object.entries(liveCounts).map(([id, n]) => ({ id, n: n - (taken[id] || 0), ...toolCatalog.tools[id] }))
-      .filter(h => h.n > 0 && h.type == g.type && h.tier <= E && h.rollable);
-    const done = owned.find(h => h.tier === E && QUALITIES.indexOf(h.rarity) >= QUALITIES.indexOf(g.q));
+      .filter(h => h.n > 0 && h.type == g.type && h.rollable);
+    const done = owned.find(h => h.tier >= E && QUALITIES.indexOf(h.rarity) >= QUALITIES.indexOf(g.q));   // a higher tier counts too
     if (done) { taken[done.id] = (taken[done.id] || 0) + 1; return box(g, `✓ Done — you hold a ${done.rarity} ${done.name}.`); }
     // pieces to plan with: not on the toolbelt
-    const held = owned.map(h => ({ ...h, n: h.n - (liveEquipped[h.id] || 0) })).filter(h => h.n > 0);
-    const worn = owned.filter(h => liveEquipped[h.id]).map(h => `${h.rarity} ${h.name}`).join(', ');
+    const held = owned.map(h => ({ ...h, n: h.n - (liveEquipped[h.id] || 0) })).filter(h => h.n > 0 && h.tier <= E);
+    const worn = owned.filter(h => liveEquipped[h.id] && h.tier <= E).map(h => `${h.rarity} ${h.name}`).join(', ');
     for (let t = 1; t <= E; t++) if (!hasPrices(t)) return box(g, 'Some crafting ingredients have no listings in the selected regions.');
 
-    const sale = (t, q) => {
-      const v = toolSales[`${g.type}|${t}|${q}`];
-      if (!v) return null;
-      const p = Math.min(1, v.week / (v.listings + 1));   // chance a new listing sells within a week
-      if (v.bid && v.bid >= p * v.avg) return { price: v.bid, p: 1, bid: true };
-      return p > 0 ? { price: v.avg, p } : null;
-    };
+    const sale = (t, q) => rollSaleOdds(toolSales[`${g.type}|${t}|${q}`]);
     const opts = { E, target: g.q, craft: costPerCraft, solvent, scrapStock: stock, sell: sale };
     let best = { h: null, plan: cheapestRoll(opts) };
     for (const h of held) {
@@ -1557,12 +1551,9 @@ function renderGuide() {
     if (!h) {
       step = `Craft a T1 ${toolName(g.type, 1)}.<div class="need">${craftNeeds(1)}</div>`;
     } else {
-      const at = plan.moves.filter(m => m.t === h.tier && m.q === h.rarity && m.a !== 'fscrap');
-      const m = at.reduce((a, b) => plan.x[b.name] > plan.x[a.name] ? b : a);
-      // the plan may split a state's pieces between moves (a sale is capped at one per finished tool)
-      const used = at.filter(a => plan.x[a.name] > 1e-6), total = used.reduce((n, a) => n + plan.x[a.name], 0);
-      if (used.length > 1) mix = `<div class="need">Plan for ${h.rarity} T${h.tier}s: ` +
-        used.map(a => `${a.a} ${Math.round(100 * plan.x[a.name] / total)}%`).join(' · ') + '</div>';
+      const { move: m, split } = rollFirstMove(plan, h.tier, h.rarity);
+      if (split.length > 1) mix = `<div class="need">Plan for ${h.rarity} T${h.tier}s: ` +
+        split.map(x => `${x.a} ${Math.round(100 * x.share)}%`).join(' · ') + '</div>';
       const piece = `${h.rarity} ${h.name}`;
       if (m.a === 'upgrade') {
         step = `Upgrade your ${piece} to T${h.tier + 1} (${(100 * (ROLL_STEP_UP[h.rarity] ?? 0)).toFixed(1)}% to step up to ${rollNextQ(h.rarity) ?? h.rarity}).` +
@@ -1581,7 +1572,7 @@ function renderGuide() {
     }
     const spare = held.filter(x => x !== h).map(x => `${x.n}× ${x.rarity} ${x.name}`).join(', ');
     return box(g, `<strong>Next:</strong> ${step}${mix}` +
-      `<div class="need">Expected hex to finish: ${fmtCost(plan.cost)}` +
+      `<div class="need">${plan.cost < 0 ? `Expected to finish at a profit of ${fmtCost(-plan.cost)} (side rolls sold)` : `Expected hex to finish: ${fmtCost(plan.cost)}`}` +
       (spare ? ` · Also holding: ${spare}` : '') + (worn ? ` · Equipped (kept): ${worn}` : '') + '</div>');
   }).join('');
 }

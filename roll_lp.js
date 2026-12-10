@@ -160,3 +160,23 @@ const ROLL_SOLVENT_IDS = {
   9:  { solv: '1047477197', cat: '1527038072', oil: '1491156124', seeds: ['2120609742', '1537113956', '1530487215'] },
   10: { solv: '214980690',  cat: '391105297',  oil: '1096168904', seeds: ['1239830729', '21938971', '1181587439'] },
 };
+
+/** The move a plan makes first with a piece held at (t, q), and how the plan splits such pieces between moves
+ *  (a sale is capped at one per finished piece, so it rarely leads). Returns { move, split: [{ a, share }] }. */
+function rollFirstMove(plan, t, q) {
+  const at = plan.moves.filter(m => m.t === t && m.q === q && m.a !== 'fscrap' && plan.x[m.name] > 1e-6);
+  if (!at.length) return null;
+  const total = at.reduce((n, m) => n + plan.x[m.name], 0);
+  return { move: at.reduce((a, b) => plan.x[b.name] > plan.x[a.name] ? b : a),
+           split: at.map(m => ({ a: m.a, share: plan.x[m.name] / total })) };
+}
+
+/** What a spare piece fetches, for cheapestRoll's sell(): a buy order (sure) when it beats listing; else listed at
+ *  the 30-day average, selling within a week with chance last week's sales / (competing listings + 1).
+ *  v: { avg, week, listings, bid } or null. Returns { price, p, bid? } or null. */
+function rollSaleOdds(v) {
+  if (!v) return null;
+  const p = Math.min(1, v.week / (v.listings + 1));
+  if (v.bid && v.bid >= p * v.avg) return { price: v.bid, p: 1, bid: true };
+  return p > 0 && v.avg > 0 ? { price: v.avg, p } : null;
+}
