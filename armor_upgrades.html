@@ -199,7 +199,7 @@
       <div class="card-title">Live Guide</div>
       <p class="hint">Pick a target tier and quality for every slot of a set: each checked slot is a goal. Follows the
         player above live through the game's relay (containers in their current region, plus worn gear) and says what to
-        do next for each piece. Worn pieces count toward a goal but are never planned with. Spare pieces may be sold:
+        do next for each piece. Worn pieces count toward a goal and may be upgraded or rerolled (neither can make them worse), never scrapped or sold. Spare pieces may be sold:
         to a buy order, or listed at their 30-day average with the chance they sell within a week, scrapped if not.</p>
       <div id="guide-goals" style="margin-top:10px"></div>
       <div class="hint" id="guide-status"></div>
@@ -564,12 +564,15 @@ async function renderGuide() {
       return id ? rollSaleOdds(armorSales[id]) : null;
     };
     const opts = { E, target: g.q, craft: t => pieceCraft(set, slot, t), solvent, scale, factories, scrapStock: stock, sell: sale };
-    let best = { h: null, plan: cheapestRoll(opts) };
-    for (const h of held) {
-      const plan = cheapestRoll({ ...opts, start: [h.tier, h.rarity], fresh: false });
-      if (plan && (!best.plan || plan.cost < best.plan.cost)) best = { h, plan };
+    // the start is picked by cost without sales: selling side rolls pays whichever piece you start from, so it
+    // mustn't be the reason to pass over a piece you own; the plan shown then counts the sales
+    let best = null;
+    for (const h of [null, ...[...held, ...worn.filter(w => w.tier <= E)]]) {
+      const from = h ? { start: [h.tier, h.rarity], fresh: false, keep: !!h.worn } : {};
+      const cmp = cheapestRoll({ ...opts, ...from, sell: null });
+      if (cmp && (!best || cmp.cost < best.cost)) best = { h, from, cost: cmp.cost };
     }
-    const { h, plan } = best;
+    const h = best?.h ?? null, plan = best && cheapestRoll({ ...opts, ...best.from });
     if (!plan) return box(g, 'No plan: some ingredients have no listings in the selected regions.');
     if (h) taken[h.id] = (taken[h.id] || 0) + 1;
     for (const [t, s] of Object.entries(plan.tiers)) stock[t] = Math.max(0, stock[t] - Math.max(0, s.used - s.made));
@@ -578,15 +581,16 @@ async function renderGuide() {
     if (!h) {
       step = `Craft a T1 ${esc(pieceName(set, slot, 1))}.<div class="need">${craftNeeds(set, slot, 1)}</div>`;
     } else {
-      const { move: m, split } = rollFirstMove(plan, h.tier, h.rarity);
+      const { move: m, split } = rollFirstMove(plan, h.tier, h.rarity, h.worn);
       if (split.length > 1) mix = `<div class="need">Plan for ${h.rarity} T${h.tier}s: ` +
         split.map(x => `${x.a} ${Math.round(100 * x.share)}%`).join(' · ') + '</div>';
-      const piece = `${h.rarity} ${esc(h.name)}`, scrapName = `${TIER_WORD[h.tier - 1]} Armor Scrap`;
+      const piece = `${h.worn ? 'worn ' : ''}${h.rarity} ${esc(h.name)}`, scrapName = `${TIER_WORD[h.tier - 1]} Armor Scrap`;
+      const back = h.worn ? ' Wear it again after; it can only get better.' : '';
       if (m.a === 'upgrade') {
         step = `Upgrade your ${piece} to T${h.tier + 1} (${(100 * (ROLL_STEP_UP[h.rarity] ?? 0)).toFixed(1)}% to step up to ${rollNextQ(h.rarity) ?? h.rarity}).` +
-               `<div class="need">${craftNeeds(set, slot, h.tier + 1)}</div>`;
+               `${back}<div class="need">${craftNeeds(set, slot, h.tier + 1)}</div>`;
       } else if (m.a === 'reroll') {
-        step = `Reroll your ${piece} (${(100 * m.rr.p).toFixed(2)}% to become ${rollNextQ(h.rarity)}).<div class="need">` +
+        step = `Reroll your ${piece} (${(100 * m.rr.p).toFixed(2)}% to become ${rollNextQ(h.rarity)}).${back}<div class="need">` +
                `${needLine(ARMOR_SCRAP_IDS[h.tier - 1], scrapName, m.rr.scrap * scale)} · ` +
                `${needLine(ROLL_SOLVENT_IDS[h.tier].solv, SOLVENT_WORD[h.tier - 1] + ' Reforging Solvent', m.rr.solv)}</div>`;
       } else {
@@ -601,7 +605,7 @@ async function renderGuide() {
     const fact = factories.map((f, k) => ({ f, n: plan.x[`y${k}_start`] || 0 })).filter(x => x.n > 0.01)
       .map(x => `${x.n.toFixed(1)} ${x.f.set} ${SLOT_LABEL[x.f.slot]}`).join(', ');
     const spare = held.filter(x => x !== h).map(x => `${x.n}× ${x.rarity} ${esc(x.name)}`).join(', ');
-    const wornNow = worn.map(x => `${x.rarity} ${esc(x.name)}`).join(', ');
+    const wornNow = worn.filter(x => x !== h).map(x => `${x.rarity} ${esc(x.name)}`).join(', ');
     return box(g, `<strong>Next:</strong> ${step}${mix}` +
       (fact ? `<div class="need">Also crafted just to scrap, per finished piece: ${fact}</div>` : '') +
       `<div class="need">${plan.cost < 0 ? `Expected to finish at a profit of ${fmtCost(-plan.cost)} (side rolls sold)` : `Expected hex to finish: ${fmtCost(plan.cost)}`}` + (spare ? ` · Also holding: ${spare}` : '') +

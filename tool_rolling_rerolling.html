@@ -1531,18 +1531,21 @@ function renderGuide() {
     if (done) { taken[done.id] = (taken[done.id] || 0) + 1; return box(g, `✓ Done — you hold a ${done.rarity} ${done.name}.`); }
     // pieces to plan with: not on the toolbelt
     const held = owned.map(h => ({ ...h, n: h.n - (liveEquipped[h.id] || 0) })).filter(h => h.n > 0 && h.tier <= E);
-    const worn = owned.filter(h => liveEquipped[h.id] && h.tier <= E).map(h => `${h.rarity} ${h.name}`).join(', ');
     for (let t = 1; t <= E; t++) if (!hasPrices(t)) return box(g, 'Some crafting ingredients have no listings in the selected regions.');
 
     const sale = (t, q) => rollSaleOdds(toolSales[`${g.type}|${t}|${q}`]);
     const opts = { E, target: g.q, craft: costPerCraft, solvent, scrapStock: stock, sell: sale };
-    let best = { h: null, plan: cheapestRoll(opts) };
-    for (const h of held) {
-      const plan = cheapestRoll({ ...opts, start: [h.tier, h.rarity], fresh: false });
-      if (plan && (!best.plan || plan.cost < best.plan.cost)) best = { h, plan };
+    // the start is picked by cost without sales: selling side rolls pays whichever piece you start from, so it
+    // mustn't be the reason to pass over a piece you own; the plan shown then counts the sales
+    let best = null;
+    for (const h of [null, ...held]) {
+      const from = h ? { start: [h.tier, h.rarity], fresh: false } : {};
+      const cmp = cheapestRoll({ ...opts, ...from, sell: null });
+      if (cmp && (!best || cmp.cost < best.cost)) best = { h, from, cost: cmp.cost };
     }
-    const { h, plan } = best;
+    const h = best?.h ?? null, plan = best && cheapestRoll({ ...opts, ...best.from });
     if (!plan) return box(g, 'No plan at these prices.');
+    const worn = owned.filter(x => liveEquipped[x.id] && x.tier <= E).map(x => `${x.rarity} ${x.name}`).join(', ');
     if (h) taken[h.id] = (taken[h.id] || 0) + 1;
     // this goal's expected net scrap use comes out of the stock left for the next goals
     for (const [t, s] of Object.entries(plan.tiers)) stock[t] = Math.max(0, stock[t] - Math.max(0, s.used - s.made));

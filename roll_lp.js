@@ -50,11 +50,13 @@ function loadRollSolver() {
  *   factories  [{ craft(t), scale }]: other pieces that may be crafted up and scrapped into the same pool
  *   scrapStock {tier: n} scrap already on hand, usable on top of what discards make
  *   fresh      the start piece is yet to be crafted (its T1 craft is paid); default: start is a T1
+ *   keep       the start piece is worn or equipped: it is only upgraded or rerolled, never scrapped or sold, so the
+ *              plan follows that one piece (rerolls run on scrapStock and factories)
  * Returns { cost, moves, x, tiers } or null. tiers[t] = { made, used, factory, worth }: scrap per finished piece
  * (factory = made by factory chains),
  * and what one more scrap at that tier would save (0 when there's spare).
  */
-function cheapestRoll({ E, target, craft, solvent, start = [1, 'Common'], sell = null, rerolls = true, scale = 1, factories = [], scrapStock = {}, fresh = start[0] === 1 }) {
+function cheapestRoll({ E, target, craft, solvent, start = [1, 'Common'], sell = null, rerolls = true, scale = 1, factories = [], scrapStock = {}, fresh = start[0] === 1, keep = false }) {
   const gi = ROLL_QUALITIES.indexOf(target);
   const isDone = (t, q) => t === E && ROLL_QUALITIES.indexOf(q) >= gi;
   if (!rollTierQs(start[0]).includes(start[1]) || start[0] > E) return null;
@@ -70,8 +72,8 @@ function cheapestRoll({ E, target, craft, solvent, start = [1, 'Common'], sell =
       for (const [tt, qq, p] of to) if (p > 0 && !isDone(tt, qq)) inflow[sid(tt, qq)] = (inflow[sid(tt, qq)] || 0) + p;
       moves.push({ name: `x_${t}_${q}_${a}`, t, q, a, cost, inflow, ...extra });
     };
-    add('scrap', crafts[1], [[1, 'Common', 1]]);  // starts the next chain
-    const s = t > 1 && sell ? sell(t, q) : null, sold = typeof s === 'number' ? { price: s, p: 1 } : s;
+    if (!keep) add('scrap', crafts[1], [[1, 'Common', 1]]);  // starts the next chain
+    const s = t > 1 && sell && !keep ? sell(t, q) : null, sold = typeof s === 'number' ? { price: s, p: 1 } : s;
     if (sold?.price > 0 && sold.p > 0) add('sell', crafts[1] - sold.p * sold.price, [[1, 'Common', 1]], { upper: 1, unsold: 1 - sold.p });
     if (t < E) {
       const p = ROLL_STEP_UP[q] ?? 0;
@@ -162,9 +164,12 @@ const ROLL_SOLVENT_IDS = {
 };
 
 /** The move a plan makes first with a piece held at (t, q), and how the plan splits such pieces between moves
- *  (a sale is capped at one per finished piece, so it rarely leads). Returns { move, split: [{ a, share }] }. */
-function rollFirstMove(plan, t, q) {
-  const at = plan.moves.filter(m => m.t === t && m.q === q && m.a !== 'fscrap' && plan.x[m.name] > 1e-6);
+ *  (a sale is capped at one per finished piece, so it rarely leads). Returns { move, split: [{ a, share }] } or null.
+ *  keep: the piece is worn or equipped, so only moves that never make it worse count (upgrade: a tier up, same
+ *  quality or better; reroll: a miss gives it back); null when the plan would scrap or sell it. */
+function rollFirstMove(plan, t, q, keep = false) {
+  const at = plan.moves.filter(m => m.t === t && m.q === q && m.a !== 'fscrap' && plan.x[m.name] > 1e-6 &&
+                                    (!keep || m.a === 'upgrade' || m.a === 'reroll'));
   if (!at.length) return null;
   const total = at.reduce((n, m) => n + plan.x[m.name], 0);
   return { move: at.reduce((a, b) => plan.x[b.name] > plan.x[a.name] ? b : a),

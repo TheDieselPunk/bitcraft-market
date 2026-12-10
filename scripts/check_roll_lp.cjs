@@ -36,5 +36,9 @@ const fs = require('fs'), path = require('path'), vm = require('vm'), assert = r
   // Listed with a 50% chance: worth 25 on average, and the unsold half is scrapped (no rerolls, so scrap is idle).
   near(roll({ E: 2, target: 'Uncommon', rerolls: false, sell: () => ({ price: 50, p: 0.5 }) }).cost, 300 / 0.3 - 25, 'maybe sale');
 
+  // A kept piece is never scrapped: with no scrap on hand it can't be rerolled, so there's no plan; with 10 it's free.
+  assert.strictEqual(roll({ E: 2, target: 'Uncommon', start: [2, 'Common'], keep: true }), null, 'keep, no scrap');
+  near(roll({ E: 2, target: 'Uncommon', start: [2, 'Common'], keep: true, scrapStock: { 2: 10 } }).cost, 0, 'keep, scrap on hand');
+
   console.log('roll_lp.js: all checks pass');
 })().catch(e => { console.error(e.message); process.exit(1); });
