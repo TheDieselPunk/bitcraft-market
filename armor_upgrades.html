@@ -271,6 +271,9 @@ function ingredientPrice(id) {
   return p.length % 2 ? p[mid] : (p[mid - 1] + p[mid]) / 2;
 }
 
+// Plated Bracers (Smithing: 1 ingot a tier) are the cheapest armor to craft just to scrap: same Armor Scrap pool.
+const BRACERS = { craft: t => ingredientPrice(INGOT[t - 1]), set: 'Plated', slot: 'hands', label: 'Plated Bracers' };
+
 function pieceCraft(set, slot, t) {
   const [main, second] = set === 'Leather' ? [LEATHER, INGOT] : [CLOTH, LEATHER];
   const [a, b] = SLOT_QTY[slot];
@@ -287,6 +290,7 @@ function rollCost(set, slot, tier, rarity) {
     for (const fs of ['Leather', 'Woven']) for (const fl of Object.keys(SLOT_QTY)) {
       if (fs !== set || fl !== slot) factories.push({ craft: t => pieceCraft(fs, fl, t), scale: SLOT_SCRAP[fl] / SLOT_SCRAP[slot] });
     }
+    factories.push({ ...BRACERS, scale: 1 / SLOT_SCRAP[slot] });
     const plan = rollSolver && cheapestRoll({
       E: tier, target: rarity, craft: t => pieceCraft(set, slot, t),
       solvent: t => rollSolventCost(ROLL_SOLVENT_IDS[t], ingredientPrice), factories,
@@ -558,6 +562,7 @@ async function renderGuide() {
     for (const fs of ['Leather', 'Woven']) for (const fl of Object.keys(SLOT_QTY)) {
       if (fs !== set || fl !== slot) factories.push({ craft: t => pieceCraft(fs, fl, t), scale: SLOT_SCRAP[fl], set: fs, slot: fl });
     }
+    factories.push({ ...BRACERS, scale: 1 });
     const sale = (t, q) => {
       const ids = pieceIndex[`${set}|${slot}|${t}`] || [];
       const id = ids.find(i => armorPieces[i].rarity === q && armorSales[i]);
@@ -603,7 +608,7 @@ async function renderGuide() {
     }
     // pieces the plan crafts only to scrap into the shared pool
     const fact = factories.map((f, k) => ({ f, n: plan.x[`y${k}_start`] || 0 })).filter(x => x.n > 0.01)
-      .map(x => `${x.n.toFixed(1)} ${x.f.set} ${SLOT_LABEL[x.f.slot]}`).join(', ');
+      .map(x => `${x.n.toFixed(1)} ${x.f.label ?? `${x.f.set} ${SLOT_LABEL[x.f.slot]}`}`).join(', ');
     const spare = held.filter(x => x !== h).map(x => `${x.n}× ${x.rarity} ${esc(x.name)}`).join(', ');
     const wornNow = worn.filter(x => x !== h).map(x => `${x.rarity} ${esc(x.name)}`).join(', ');
     return box(g, `<strong>Next:</strong> ${step}${mix}` +
