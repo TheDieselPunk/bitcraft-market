@@ -242,6 +242,34 @@ def build_options_response(skill_id, current_xp, target_level, table, recipes, g
                 'level_requirements': level_reqs,
             })
 
+            # Gather the input cargo yourself too (e.g. chop trunks, then split them): both steps give XP
+            gather_xp = _cargo_gather_xp(recipe.get('cargo_input_id'), skill_id, game_data)
+            if not gather_xp:
+                continue
+            gxp_per_unit, gather_reqs = gather_xp
+            qty = recipe.get('cargo_input_qty', 1) or 1
+            combo_xp = xp_per_craft + gxp_per_unit * qty
+            combo_needed = math.ceil(xp_gap / combo_xp) if xp_gap > 0 else 0
+            input_name = recipe.get('cargo_input_name') or str(recipe.get('cargo_input_id', ''))
+            reqs = level_reqs + [r for r in _format_level_reqs(gather_reqs) if r not in level_reqs]
+            options.append({
+                'type': 'Gather + Craft',
+                'item_id': str(item_id),
+                'item_name': recipe.get('output_item_name') or item_name,
+                'item_category': _get_item_category(item_id, recipe.get('output_item_name') or item_name, recipes),
+                'recipe_name': f"Gather {input_name}, then " + _format_recipe_name(recipe.get('recipe_name') or 'Craft', recipe.get('output_item_name') or item_name, input_name),
+                'xp_per_action': combo_xp,
+                'actions_needed': combo_needed,
+                'ingredients': [{
+                    'item_id': str(recipe.get('cargo_input_id', '')),
+                    'item_name': f'{input_name} to gather',
+                    'quantity': combo_needed * qty,
+                    'per_craft': qty,
+                }],
+                'xp_breakdown': {'gather': gxp_per_unit * qty, 'craft': xp_per_craft},
+                'level_requirements': reqs,
+            })
+
     # ── Item-to-item crafting recipes (e.g. hunting harvests like Nubi Goat -> pelt/meat) ──
     for item_id, recipe_list in game_data.get('item_to_item_crafting', {}).items():
         item_name = _lookup_item_name(item_id, recipes, game_data)
@@ -296,6 +324,19 @@ def _get_exp_qty(recipe, skill_id):
         if entry.get('skill_id') == skill_id:
             return entry.get('quantity', 0)
     return 0
+
+
+def _cargo_gather_xp(cargo_id, skill_id, game_data):
+    """(XP per gathered unit, level reqs) for gathering this cargo, best node; None if it gives none.
+    XP is per HP of damage and units drop at prob_per_hp per HP, so tool power cancels out."""
+    best = None
+    for recipe in game_data.get('extraction_by_item', {}).get(str(cargo_id), []):
+        if str(recipe.get('cargo_input_id')) != str(cargo_id) or recipe.get('prob_per_hp', 0) <= 0:
+            continue
+        xp = _get_exp_qty(recipe, skill_id) / recipe['prob_per_hp']
+        if xp > 0 and (best is None or xp > best[0]):
+            best = (xp, recipe.get('level_requirements', []))
+    return best
 
 
 def _format_level_reqs(reqs):

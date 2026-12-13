@@ -144,6 +144,7 @@
     }
     .type-gather { background: #1a3325; color: var(--green); }
     .type-craft  { background: #1a2a3a; color: var(--accent2); }
+    .type-combo  { background: #2e2540; color: var(--accent); }
 
     .item-name   { font-weight: 600; color: var(--fg); }
     .recipe-name { color: var(--fg-dim); font-size: 11px; margin-top: 2px; }
@@ -365,7 +366,12 @@
     const rows = opts.map(o => {
       const typeBadge = o.type === 'Gather'
         ? `<span class="type-badge type-gather">Gather</span>`
+        : o.type === 'Gather + Craft'
+        ? `<span class="type-badge type-combo">Gather + Craft</span>`
         : `<span class="type-badge type-craft">Craft</span>`;
+      const splitHtml = o.xp_breakdown
+        ? `<div class="lvl-reqs">${fmtXp(o.xp_breakdown.gather)} gather + ${fmtXp(o.xp_breakdown.craft)} craft</div>`
+        : '';
 
       const ingHtml = o.ingredients.length > 0
         ? `<div class="ing-list">${o.ingredients.map(i =>
@@ -386,7 +392,7 @@
           <div class="recipe-name">${escHtml(o.recipe_name)}</div>
           ${lvlHtml}
         </td>
-        <td class="num xp-val">${fmtXp(o.xp_per_action)}</td>
+        <td class="num xp-val">${fmtXp(o.xp_per_action)}${splitHtml}</td>
         <td class="num act-val">${fmtNum(o.actions_needed)}</td>
         <td>${ingHtml}</td>
       </tr>`;
