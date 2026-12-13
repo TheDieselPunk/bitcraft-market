@@ -4,6 +4,8 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Armor Upgrades — Bitcraft</title>
+  <script src="/roll_lp.js"></script>
+  <script src="/live_inventory.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -72,6 +74,13 @@
     }
 
     .hint { font-size: 11px; color: var(--fg-dim); line-height: 1.5; }
+    .guide-row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; flex-wrap: wrap; font-size: 13px; }
+    .guide-row select { background: var(--surface2); border: 1px solid var(--border); border-radius: 6px;
+      padding: 5px 8px; color: var(--fg); font-size: 13px; outline: none; }
+    .guide-row label { display: inline-flex; gap: 4px; align-items: center; color: var(--fg-dim); font-size: 12px; }
+    .guide-goal { border: 1px solid var(--border); border-radius: 6px; padding: 10px 12px; margin-top: 10px; font-size: 13px; line-height: 1.6; }
+    .guide-goal .need { color: var(--fg-dim); font-size: 12px; }
+    .guide-goal .short { color: var(--red); }
     .hint + .hint { margin-top: 8px; }
     .legend { display: grid; gap: 6px; font-size: 12px; }
 
@@ -170,18 +179,32 @@
     <div class="card">
       <div class="card-title">How the verdict works</div>
       <div class="legend">
-        <div><span class="verdict v-good">Good deal</span> under 85% of the going rate</div>
-        <div><span class="verdict v-fair">Fair</span> 85–115% of the going rate</div>
-        <div><span class="verdict v-over">Overpriced</span> over 115% of the going rate</div>
+        <div><span class="verdict v-good">Good deal</span> under 85% of the cheapest other way</div>
+        <div><span class="verdict v-fair">Fair</span> 85–115%</div>
+        <div><span class="verdict v-over">Overpriced</span> over 115%</div>
       </div>
-      <p class="hint" style="margin-top:10px">The going rate is the median of that piece's sell listings in the selected regions.
-        It needs at least 3 listings; with fewer, there's no estimate.</p>
+      <p class="hint" style="margin-top:10px"><b>Cheapest other way</b> is the lower of the going rate and rolling the piece
+        yourself. The going rate is the median of that piece's sell listings in the selected regions (at least 3 listings).</p>
+      <p class="hint"><b>Cost to roll</b> is the expected hex to craft the piece up from T1, upgrading, rerolling and
+        scrapping as cheaply as possible (same odds as Tool Rerolling). Reroll scrap is never bought: it comes from pieces
+        the plan scraps, including Leather or Woven pieces of any slot crafted just to scrap, since every armor piece at a
+        tier shares one scrap pool. Plated and Duelist pieces share it too but aren't counted.</p>
       <p class="hint">Coins / +1% compares upgrades across tiers: the cheapest price divided by the speed gained
         over your best piece of that set and slot.</p>
     </div>
   </div>
 
   <div>
+    <div class="card">
+      <div class="card-title">Live Guide</div>
+      <p class="hint">Pick a target tier and quality for every slot of a set: each checked slot is a goal. Follows the
+        player above live through the game's relay (containers in their current region, plus worn gear) and says what to
+        do next for each piece. Worn pieces count toward a goal and may be upgraded or rerolled (neither can make them worse), never scrapped or sold. Spare pieces may be sold:
+        to a buy order, or listed at their 30-day average with the chance they sell within a week, scrapped if not.</p>
+      <div id="guide-goals" style="margin-top:10px"></div>
+      <div class="hint" id="guide-status"></div>
+      <div id="guide-out"></div>
+    </div>
     <div class="card">
       <div class="card-title" id="results-title">Upgrades on the market</div>
       <div id="results"><div class="placeholder">Enter a username to see leather and woven pieces on the market that beat what they own.</div></div>
@@ -211,11 +234,70 @@ function goingRate(orders) {
 }
 
 function verdictFor(price, rate) {
-  if (rate == null) return { cls: 'v-none', label: 'No estimate', why: `Fewer than ${MIN_LISTINGS} listings in the selected regions.` };
+  if (rate == null) return { cls: 'v-none', label: 'No estimate', why: `Fewer than ${MIN_LISTINGS} listings in the selected regions, and the materials to roll it have no listings.` };
   const r = price / rate;
   if (r < 0.85) return { cls: 'v-good', label: 'Good deal', r };
   if (r <= 1.15) return { cls: 'v-fair', label: 'Fair', r };
   return { cls: 'v-over', label: 'Overpriced', r };
+}
+
+// ── Cost to roll (roll_lp.js) ───────────────────────────────────────────────
+//
+// Each piece is crafted from the previous tier's piece plus materials; T1 from materials alone.
+// Leather sets use leather (+ ingots), Woven sets cloth (+ leather), by slot. Checked against all 900
+// Leather and Woven craft recipes in the game data.
+
+const INGOT   = ['1050001', '2050001', '3050001', '4050001', '5050001', '6050001', '1899017490', '1464752960', '445742898', '2069757207'];
+const LEATHER = ['1070004', '2070004', '3070004', '4070004', '5070004', '6070004', '806992520', '1743778001', '1580025475', '711364475'];
+const CLOTH   = ['1090002', '2090002', '3090002', '4090002', '5090002', '6090002', '1610800379', '136406464', '282660928', '35270576'];
+const SLOT_QTY = { belt: [2, 0], feet: [2, 0], hands: [1, 0], head: [4, 1], legs: [4, 1], torso: [5, 2] };
+const SLOT_SCRAP = { belt: 1, feet: 1, hands: 1, head: 3, legs: 3, torso: 5 };  // scrap given and rerolls' scrap, ×
+
+let ingredientOrders = {};  // /api/market_batch items
+let pricesLoad = null;      // fetched on the first lookup: the batch costs ~140 BitJita calls
+loadRollSolver();
+
+function ready() {
+  pricesLoad ??= fetch('/api/market_batch').then(r => r.ok ? r.json() : { items: {} }).catch(() => ({ items: {} }))
+    .then(b => { ingredientOrders = b.items || {}; });
+  return Promise.all([pricesLoad, loadRollSolver()]);
+}
+
+/** Median listing of an ingredient in the selected regions. */
+function ingredientPrice(id) {
+  const p = (ingredientOrders[id] || []).filter(regionOk).map(o => o.price).sort((a, b) => a - b);
+  if (!p.length) return null;
+  const mid = Math.floor(p.length / 2);
+  return p.length % 2 ? p[mid] : (p[mid - 1] + p[mid]) / 2;
+}
+
+// Plated Bracers (Smithing: 1 ingot a tier) are the cheapest armor to craft just to scrap: same Armor Scrap pool.
+const BRACERS = { craft: t => ingredientPrice(INGOT[t - 1]), set: 'Plated', slot: 'hands', label: 'Plated Bracers' };
+
+function pieceCraft(set, slot, t) {
+  const [main, second] = set === 'Leather' ? [LEATHER, INGOT] : [CLOTH, LEATHER];
+  const [a, b] = SLOT_QTY[slot];
+  const pa = ingredientPrice(main[t - 1]), pb = b ? ingredientPrice(second[t - 1]) : 0;
+  return pa == null || pb == null ? null : a * pa + b * pb;
+}
+
+const rollCache = new Map();  // cleared each render
+
+function rollCost(set, slot, tier, rarity) {
+  const key = `${set}|${slot}|${tier}|${rarity}`;
+  if (!rollCache.has(key)) {
+    const factories = [];
+    for (const fs of ['Leather', 'Woven']) for (const fl of Object.keys(SLOT_QTY)) {
+      if (fs !== set || fl !== slot) factories.push({ craft: t => pieceCraft(fs, fl, t), scale: SLOT_SCRAP[fl] / SLOT_SCRAP[slot] });
+    }
+    factories.push({ ...BRACERS, scale: 1 / SLOT_SCRAP[slot] });
+    const plan = rollSolver && cheapestRoll({
+      E: tier, target: rarity, craft: t => pieceCraft(set, slot, t),
+      solvent: t => rollSolventCost(ROLL_SOLVENT_IDS[t], ingredientPrice), factories,
+    });
+    rollCache.set(key, plan ? plan.cost : null);
+  }
+  return rollCache.get(key);
 }
 
 function fmtCost(n) {
@@ -234,6 +316,7 @@ function esc(s) {
 function render() {
   const box = document.getElementById('results');
   if (!upgrades) return;
+  rollCache.clear();
   const onlyGood = document.getElementById('only-good').checked;
   const setFilter = document.getElementById('set-filter').value;
 
@@ -244,7 +327,7 @@ function render() {
     const curText = cur
       ? `<span class="q-${cur.rarity}">${esc(cur.rarity)}</span> ${esc(cur.name)} · ${fmtPct(cur.value)}`
       : 'none owned';
-    rows += `<tr class="type-row"><td colspan="8"><span class="tname">${g.set} ${SLOT_LABEL[g.slot]}</span>
+    rows += `<tr class="type-row"><td colspan="9"><span class="tname">${g.set} ${SLOT_LABEL[g.slot]}</span>
       <span class="tmeta">You have: ${curText}</span>
       <span class="tmeta">${STAT_LABEL[g.stat]}</span></td></tr>`;
 
@@ -254,17 +337,20 @@ function render() {
       if (orders.length === 0) continue;
       const best = orders[0];
       const rate = goingRate(orders);
-      const v = verdictFor(best.price, rate);
+      const roll = rollCost(g.set, g.slot, c.tier, c.rarity);
+      const other = rate == null ? roll : roll == null ? rate : Math.min(rate, roll);
+      const v = verdictFor(best.price, other);
       if (v.cls === 'v-good') good++;
       if (onlyGood && v.cls !== 'v-good') continue;
       groupRows++; shown++;
       const gain = c.value - (cur ? cur.value : 0);
-      const pct = v.r != null ? `<span class="sub-label">${Math.round(v.r * 100)}% of going rate</span>` : '';
+      const pct = v.r != null ? `<span class="sub-label">${Math.round(v.r * 100)}% of cheapest other way</span>` : '';
       rows += `<tr>
         <td><span class="q-${c.rarity}">${esc(c.rarity)}</span> ${esc(c.name)}<span class="sub-label">T${c.tier}</span></td>
         <td class="num">${fmtPct(c.value)}<span class="gain">+${fmtPct(gain)}</span></td>
         <td class="num">${fmtCost(best.price)}${orders.length > 1 ? `<span class="sub-label">${orders.length} listings</span>` : ''}</td>
         <td class="num">${fmtCost(rate)}</td>
+        <td class="num">${fmtCost(roll)}</td>
         <td class="num">${fmtCost(best.price / (gain * 100))}</td>
         <td><span class="verdict ${v.cls}" title="${esc(v.why || '')}">${v.label}</span>${pct}</td>
         <td>${esc(best.regionName)}<span class="sub-label">${esc(best.claimName)}</span></td>
@@ -272,14 +358,14 @@ function render() {
       </tr>`;
     }
     if (groupRows === 0) {
-      rows += `<tr class="empty-row"><td colspan="8">${onlyGood ? 'No good deals' : 'No better listings'} in the selected regions.</td></tr>`;
+      rows += `<tr class="empty-row"><td colspan="9">${onlyGood ? 'No good deals' : 'No better listings'} in the selected regions.</td></tr>`;
     }
   }
 
   box.innerHTML = `<div class="table-wrap"><table>
     <thead><tr>
       <th>Piece</th><th class="num">Speed</th><th class="num">Cheapest</th><th class="num">Going rate</th>
-      <th class="num">Coins / +1%</th><th>Verdict</th><th>Region · claim</th><th>Seller</th>
+      <th class="num">Cost to roll</th><th class="num">Coins / +1%</th><th>Verdict</th><th>Region · claim</th><th>Seller</th>
     </tr></thead>
     <tbody>${rows}</tbody></table></div>`;
 
@@ -308,10 +394,11 @@ async function loadPlayer() {
   btn.disabled = true;
   setStatus('Checking gear and market listings…');
   try {
-    const res = await fetch('/api/armor_upgrades?' + new URLSearchParams({ username }));
+    const [res] = await Promise.all([fetch('/api/armor_upgrades?' + new URLSearchParams({ username })), ready()]);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     upgrades = data;
+    connectGuide(username);
     try { localStorage.setItem('toolUpgradesUser', username); } catch (e) {}
     setStatus('');
     render();
@@ -348,6 +435,7 @@ function syncRegions() {
   const active = btns.filter(b => b.classList.contains('active')).map(b => parseInt(b.dataset.regionId));
   selectedRegions = active.length === btns.length ? null : new Set(active);
   render();
+  renderGuide();
 }
 
 document.getElementById('btn-regions-all').addEventListener('click', () => {
@@ -367,6 +455,184 @@ try {
   const saved = localStorage.getItem('toolUpgradesUser');
   if (saved) document.getElementById('username').value = saved;
 } catch (e) {}
+// ── Live guide ───────────────────────────────────────────────────────────────
+// One goal per checked slot of a set row. Each goal tries every held piece of that set and slot as the start of
+// the cheapest plan (rollCost's model: scrap from any Leather/Woven piece of the tier, factories allowed), with the
+// Armor Scrap on hand as stock, and shows the first move. Pieces and scrap are given out goal by goal.
+
+const TIER_WORD  = ['Rough', 'Simple', 'Sturdy', 'Fine', 'Exquisite', 'Peerless', 'Ornate', 'Pristine', 'Magnificent', 'Flawless'];
+const INGOT_WORD = ['Ferralith', 'Pyrelite', 'Emarium', 'Elenvar', 'Luminite', 'Rathium', 'Aurumite', 'Celestium', 'Umbracite', 'Astralite'];
+const SOLVENT_WORD = [null, 'Simple', 'Infused', 'Fine', 'Exquisite', 'Peerless', 'Ornate', 'Pristine', 'Magnificent', 'Flawless'];
+const ARMOR_SCRAP_IDS = ['126299127', '1314601698', '296645870', '1069959598', '534852613', '447596001', '1720157429',
+                         '1407207381', '585466639', '144400630'];   // Armor Scrap T1..T10: every armor piece's pool
+const GUIDE_QS = ['Common', 'Uncommon', 'Rare', 'Epic', 'Legendary', 'Mythic'];
+
+let armorPieces = null, pieceIndex = {}, armorSales = {};
+let liveCounts = null, liveWorn = {}, liveFeed = null, guideTimer = null;
+let guideGoals = JSON.parse(localStorage.getItem('armorGuideGoals') || 'null') ||
+  { Leather: { tier: '', q: '', slots: Object.keys(SLOT_QTY) }, Woven: { tier: '', q: '', slots: Object.keys(SLOT_QTY) } };
+
+const pieceName = (set, slot, t) => armorPieces[pieceIndex[`${set}|${slot}|${t}`]?.[0]]?.name ?? `T${t} ${set} ${SLOT_LABEL[slot]}`;
+
+function buildGuideGoals() {
+  const box = document.getElementById('guide-goals');
+  box.innerHTML = '';
+  for (const set of ['Leather', 'Woven']) {
+    const g = guideGoals[set];
+    const opt = (v, label, sel) => `<option value="${v}"${sel ? ' selected' : ''}>${label}</option>`;
+    const tiers = [2, 3, 4, 5, 6, 7, 8, 9, 10].map(t => opt(t, `T${t}`, t == g.tier)).join('');
+    const qs = rollTierQs(+g.tier || 10).map(q => opt(q, q, q === g.q)).join('');
+    const row = document.createElement('div');
+    row.className = 'guide-row';
+    row.innerHTML = `<strong style="width:62px">${set}</strong>
+      <select data-k="tier">${opt('', '— none —', !g.tier)}${tiers}</select><select data-k="q">${qs}</select>
+      ${Object.keys(SLOT_QTY).map(sl => `<label><input type="checkbox" value="${sl}"${g.slots.includes(sl) ? ' checked' : ''}>${SLOT_LABEL[sl]}</label>`).join('')}`;
+    const save = () => { localStorage.setItem('armorGuideGoals', JSON.stringify(guideGoals)); buildGuideGoals(); renderGuide(); };
+    row.querySelectorAll('select').forEach(sel => sel.addEventListener('change', () => {
+      g[sel.dataset.k] = sel.value;
+      if (g.tier && !rollTierQs(+g.tier).includes(g.q)) g.q = rollTierQs(+g.tier).at(-1);
+      save();
+    }));
+    row.querySelectorAll('input').forEach(cb => cb.addEventListener('change', () => {
+      g.slots = [...row.querySelectorAll('input:checked')].map(c => c.value);
+      save();
+    }));
+    box.appendChild(row);
+  }
+}
+
+async function connectGuide(username) {
+  const status = document.getElementById('guide-status');
+  liveFeed?.stop();
+  liveCounts = null;
+  status.textContent = 'Looking up player…';
+  try {
+    const r = await fetch(`/api/search?region=1&username=${encodeURIComponent(username)}`), p = await r.json();
+    if (!r.ok || p.error) { status.textContent = p.error || 'Player not found.'; return; }
+    if (!p.region_id) { status.textContent = `${p.username}: region unknown, can't follow the live inventory.`; return; }
+    const label = { connecting: 'connecting to the relay…', live: 'live', retrying: 'lost the relay, retrying…' };
+    liveFeed = liveInventory(p.player_id, p.region_id, (counts, equipped, worn) => {
+      liveCounts = counts; liveWorn = worn;
+      clearTimeout(guideTimer);
+      guideTimer = setTimeout(renderGuide, 300);   // inventory changes come in bursts
+    }, st => { status.textContent = `${p.username} · region ${p.region_id} · ${label[st]}`; });
+  } catch { status.textContent = 'Player lookup failed.'; }
+}
+
+function needLine(id, name, need) {
+  const have = liveCounts[id] || 0;
+  return `<span class="${have < need ? 'short' : ''}">${have.toLocaleString()}/${need.toLocaleString()} ${name}</span>`;
+}
+function craftNeeds(set, slot, t) {
+  const [a, b] = SLOT_QTY[slot], w = TIER_WORD[t - 1];
+  const [main, mainName] = set === 'Leather' ? [LEATHER, `${w} Leather`] : [CLOTH, `${w} Cloth`];
+  const [second, secondName] = set === 'Leather' ? [INGOT, `${INGOT_WORD[t - 1]} Ingot`] : [LEATHER, `${w} Leather`];
+  return [needLine(main[t - 1], mainName, a), b ? needLine(second[t - 1], secondName, b) : ''].filter(Boolean).join(' · ');
+}
+
+async function renderGuide() {
+  const out = document.getElementById('guide-out');
+  const goals = [];
+  for (const set of ['Leather', 'Woven']) {
+    const g = guideGoals[set];
+    if (g.tier && g.q) for (const slot of g.slots) goals.push({ set, slot, E: +g.tier, q: g.q });
+  }
+  if (!armorPieces || !goals.length) { out.innerHTML = ''; return; }
+  if (!liveCounts) { out.innerHTML = '<p class="hint" style="margin-top:10px">Find upgrades for a player to follow them live.</p>'; return; }
+  await ready();
+  if (!rollSolver) { out.innerHTML = '<p class="hint">Could not load the solver (cdn.jsdelivr.net).</p>'; return; }
+
+  const stock = Object.fromEntries(ARMOR_SCRAP_IDS.map((id, i) => [i + 1, liveCounts[id] || 0]));
+  const taken = {};
+  const solvent = t => rollSolventCost(ROLL_SOLVENT_IDS[t], ingredientPrice);
+  const badge = q => `<span class="q-${q}">${q}</span>`;
+  const box = (g, body) => `<div class="guide-goal"><strong>${badge(g.q)} ${esc(pieceName(g.set, g.slot, g.E))}</strong><br>${body}</div>`;
+  const qi = q => GUIDE_QS.indexOf(q);
+
+  out.innerHTML = goals.map(g => {
+    const { set, slot, E } = g, scale = SLOT_SCRAP[slot];
+    const mine = (counts, worn) => Object.entries(counts).map(([id, n]) => ({ id, n: n - (taken[id] || 0), worn, ...armorPieces[id] }))
+      .filter(h => h.n > 0 && h.set === set && h.slot === slot);
+    const owned = [...mine(liveWorn, true), ...mine(liveCounts, false)];
+    const done = owned.find(h => h.tier >= E && qi(h.rarity) >= qi(g.q));   // a higher tier at the quality counts too
+    const held = owned.filter(h => !h.worn && h.tier <= E), worn = owned.filter(h => h.worn);
+    if (done) { taken[done.id] = (taken[done.id] || 0) + 1; return box(g, `✓ Done — you ${done.worn ? 'wear' : 'hold'} a ${done.rarity} ${esc(done.name)}.`); }
+
+    const factories = [];
+    for (const fs of ['Leather', 'Woven']) for (const fl of Object.keys(SLOT_QTY)) {
+      if (fs !== set || fl !== slot) factories.push({ craft: t => pieceCraft(fs, fl, t), scale: SLOT_SCRAP[fl], set: fs, slot: fl });
+    }
+    factories.push({ ...BRACERS, scale: 1 });
+    const sale = (t, q) => {
+      const ids = pieceIndex[`${set}|${slot}|${t}`] || [];
+      const id = ids.find(i => armorPieces[i].rarity === q && armorSales[i]);
+      return id ? rollSaleOdds(armorSales[id]) : null;
+    };
+    const opts = { E, target: g.q, craft: t => pieceCraft(set, slot, t), solvent, scale, factories, scrapStock: stock, sell: sale };
+    // the start is picked by cost without sales: selling side rolls pays whichever piece you start from, so it
+    // mustn't be the reason to pass over a piece you own; the plan shown then counts the sales
+    let best = null;
+    for (const h of [null, ...[...held, ...worn.filter(w => w.tier <= E)]]) {
+      const from = h ? { start: [h.tier, h.rarity], fresh: false, keep: !!h.worn } : {};
+      const cmp = cheapestRoll({ ...opts, ...from, sell: null });
+      if (cmp && (!best || cmp.cost < best.cost)) best = { h, from, cost: cmp.cost };
+    }
+    const h = best?.h ?? null, plan = best && cheapestRoll({ ...opts, ...best.from });
+    if (!plan) return box(g, 'No plan: some ingredients have no listings in the selected regions.');
+    if (h) taken[h.id] = (taken[h.id] || 0) + 1;
+    for (const [t, s] of Object.entries(plan.tiers)) stock[t] = Math.max(0, stock[t] - Math.max(0, s.used - s.made));
+
+    let step, mix = '';
+    if (!h) {
+      step = `Craft a T1 ${esc(pieceName(set, slot, 1))}.<div class="need">${craftNeeds(set, slot, 1)}</div>`;
+    } else {
+      const { move: m, split } = rollFirstMove(plan, h.tier, h.rarity, h.worn);
+      if (split.length > 1) mix = `<div class="need">Plan for ${h.rarity} T${h.tier}s: ` +
+        split.map(x => `${x.a} ${Math.round(100 * x.share)}%`).join(' · ') + '</div>';
+      const piece = `${h.worn ? 'worn ' : ''}${h.rarity} ${esc(h.name)}`, scrapName = `${TIER_WORD[h.tier - 1]} Armor Scrap`;
+      const back = h.worn ? ' Wear it again after; it can only get better.' : '';
+      if (m.a === 'upgrade') {
+        step = `Upgrade your ${piece} to T${h.tier + 1} (${(100 * (ROLL_STEP_UP[h.rarity] ?? 0)).toFixed(1)}% to step up to ${rollNextQ(h.rarity) ?? h.rarity}).` +
+               `${back}<div class="need">${craftNeeds(set, slot, h.tier + 1)}</div>`;
+      } else if (m.a === 'reroll') {
+        step = `Reroll your ${piece} (${(100 * m.rr.p).toFixed(2)}% to become ${rollNextQ(h.rarity)}).${back}<div class="need">` +
+               `${needLine(ARMOR_SCRAP_IDS[h.tier - 1], scrapName, m.rr.scrap * scale)} · ` +
+               `${needLine(ROLL_SOLVENT_IDS[h.tier].solv, SOLVENT_WORD[h.tier - 1] + ' Reforging Solvent', m.rr.solv)}</div>`;
+      } else {
+        const gain = h.tier > 1 ? ` (+${ROLL_SCRAP_YIELD[h.rarity] * scale} ${scrapName})` : '';
+        const sl = m.a === 'sell' && sale(h.tier, h.rarity);
+        step = `${!sl ? `Scrap your ${piece}${gain}` : sl.bid ? `Sell your ${piece} to the buy order at ${fmtCost(sl.price)}`
+          : `List your ${piece} at about ${fmtCost(sl.price)} (${Math.round(100 * sl.p)}% chance it sells within a week; scrap it if not)`}, ` +
+          `then craft a new T1 ${esc(pieceName(set, slot, 1))}.<div class="need">${craftNeeds(set, slot, 1)}</div>`;
+      }
+    }
+    // pieces the plan crafts only to scrap into the shared pool
+    const fact = factories.map((f, k) => ({ f, n: plan.x[`y${k}_start`] || 0 })).filter(x => x.n > 0.01)
+      .map(x => `${x.n.toFixed(1)} ${x.f.label ?? `${x.f.set} ${SLOT_LABEL[x.f.slot]}`}`).join(', ');
+    const spare = held.filter(x => x !== h).map(x => `${x.n}× ${x.rarity} ${esc(x.name)}`).join(', ');
+    const wornNow = worn.filter(x => x !== h).map(x => `${x.rarity} ${esc(x.name)}`).join(', ');
+    return box(g, `<strong>Next:</strong> ${step}${mix}` +
+      (fact ? `<div class="need">Also crafted just to scrap, per finished piece: ${fact}</div>` : '') +
+      `<div class="need">${plan.cost < 0 ? `Expected to finish at a profit of ${fmtCost(-plan.cost)} (side rolls sold)` : `Expected hex to finish: ${fmtCost(plan.cost)}`}` + (spare ? ` · Also holding: ${spare}` : '') +
+      (wornNow ? ` · Wearing (kept): ${wornNow}` : '') + '</div>');
+  }).join('');
+}
+
+Promise.all(['/data/equipment_data.json', '/data/market_snapshot.json'].map(u => fetch(u).then(r => r.json()))).then(([eq, snap]) => {
+  armorPieces = {};
+  for (const [slot, list] of Object.entries(eq.equipment)) for (const e of list) {
+    const set = ['Leather', 'Woven'].find(k => e.name.includes(` ${k} `));
+    if (!set || !SLOT_QTY[slot]) continue;
+    armorPieces[e.id] = { name: e.name, set, slot, tier: e.tier, rarity: e.rarity_str };
+    (pieceIndex[`${set}|${slot}|${e.tier}`] ||= []).push(e.id);
+    const sold = snap.sales?.[e.id], book = snap.books?.[e.id];
+    // shortcut: the snapshot has only the best ask, not how many listings; counted as one competitor when listed
+    if (sold?.avg_30d || book?.bid) armorSales[e.id] = { avg: sold?.avg_30d || 0, week: sold?.units?.['7'] || 0,
+                                                       listings: book?.ask ? 1 : 0, bid: book?.bid };
+  }
+  buildGuideGoals();
+  renderGuide();
+}).catch(() => { document.getElementById('guide-status').textContent = 'Could not load the equipment data.'; });
 </script>
 </body>
 </html>

@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Tool Upgrades — Bitcraft</title>
+  <script src="/roll_lp.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -169,7 +170,7 @@
         <label class="check">
           <input type="checkbox" id="credit" />
           <span>Credit leftover tools
-            <span class="sub">Off-quality rolls are sold at their cheapest listing (capped at what rolling one costs) instead of thrown away. Listings are asking prices, not sales, so this can make rolling look free.</span>
+            <span class="sub">Off-quality rolls may be sold at their cheapest listing (capped at what rolling one costs) instead of scrapped, at most one of each per tool finished. Listings are asking prices, not sales.</span>
           </span>
         </label>
       </div>
@@ -202,8 +203,8 @@
         <b>Upgraded cost</b> is its price plus the materials to upgrade it there, less the expected value of the
         quality ups rolled on the way, so a lower-tier tool of high quality gets credit for its potential.</p>
       <p class="hint"><b>Cheapest other way</b> to get that tier and quality: roll it from a T1 craft, buy another listed
-        tool of this type and upgrade it, or re-roll one quality below with scrap and solvent. Scrap is priced as the
-        median-priced tool of that tier scrapped. Same odds as Tool Rolling.</p>
+        tool of this type and upgrade it. Either way the plan may reroll with scrap and solvent, but the scrap only
+        comes from tools it scraps itself, never bought. Same odds and plan as Tool Rerolling.</p>
       <p class="hint">These are averages. Rolling can cost much more if you're unlucky, while a listing is a fixed price.</p>
     </div>
   </div>
@@ -318,141 +319,46 @@ function leftoverValue(type, tier, rarity, credit) {
 
 // ── Fair value ───────────────────────────────────────────────────────────────
 //
-// For a target price λ, the best policy and its expected profit per chain come from a backward
-// pass: at each tier, holding quality q, either sell the tool (leftover value) or pay for the next
-// upgrade and roll. At the target tier, the target quality is worth λ and anything else its
-// leftover value. Fair value is the λ at which a chain breaks even, the expected net cost per
-// target tool. Profit rises with λ, so bisection finds it.
+// Expected hex per tool of this tier and quality (or better) rolled from a T1 craft, using rerolls whose
+// scrap comes only from your own scrapped tools (roll_lp.js). With "credit leftovers", the plan may also
+// sell discarded tools at leftoverValue, at most one of each per finished tool.
 
-function chainProfit(type, T, Q, lambda, costs, credit) {
-  // W[q] = value of holding a tier-t tool of quality q
-  let W = {};
-  for (const q of QUALITIES) W[q] = q === Q ? lambda : leftoverValue(type, T, q, credit);
-  for (let t = T - 1; t >= 1; t--) {
-    const next = {};
-    for (const q of QUALITIES) {
-      let roll = -costs[t + 1];
-      for (const [q2, p] of Object.entries(TRANSITION[q])) roll += p * W[q2];
-      next[q] = Math.max(leftoverValue(type, t, q, credit), roll);
-    }
-    W = next;
-  }
-  return W.Common - costs[1];  // T1 craft is always Common
-}
+const rollOpts = (type, credit) => ({
+  craft: craftCost,
+  solvent: t => rollSolventCost(ROLL_SOLVENT_IDS[t], ingredientPrice),
+  sell: credit ? (t, q) => leftoverValue(type, t, q, true) : null,
+});
 
 const fairCache = new Map();
 
-/** Expected net cost of rolling one (type, tier, rarity) tool, or null if it can't be priced. */
+/** Expected cost of rolling one (type, tier, rarity) tool, or null if it can't be priced. */
 function fairValue(type, T, Q, credit = document.getElementById('credit').checked) {
-  const key = `${type}|${T}|${Q}|${credit}`;
-  if (fairCache.has(key)) return fairCache.get(key);
-  let result = null;
-  const costs = {};
-  let ok = QUALITIES.indexOf(Q) <= Math.max(1, T - 1) || T >= 6;  // reachable at this tier
-  for (let t = 1; t <= T && ok; t++) {
-    costs[t] = craftCost(t);
-    if (costs[t] == null) ok = false;
+  const key = `${credit ? type : ''}|${T}|${Q}|${credit}`;
+  if (!fairCache.has(key)) {
+    fairCache.set(key, null);  // guards leftoverValue → fairValue recursion
+    fairCache.set(key, cheapestRoll({ E: T, target: Q, ...rollOpts(type, credit) })?.cost ?? null);
   }
-  if (ok) {
-    if (chainProfit(type, T, Q, 0, costs, credit) >= 0) {
-      result = 0;  // leftovers alone pay for the chain
-    } else {
-      let lo = 0, hi = 1;
-      while (chainProfit(type, T, Q, hi, costs, credit) < 0 && hi < 1e13) hi *= 2;
-      if (hi < 1e13) {
-        for (let i = 0; i < 60; i++) {
-          const mid = (lo + hi) / 2;
-          if (chainProfit(type, T, Q, mid, costs, credit) < 0) lo = mid; else hi = mid;
-        }
-        result = hi;
-      }
-    }
-  }
-  fairCache.set(key, result);
-  return result;
+  return fairCache.get(key);
 }
 
 // ── Cheapest route to a tool, and what a listing is worth as a start ─────────
 //
-// A tool at tier E and quality Q can be had by rolling from scratch (fairValue), by buying a
-// lower tool (any listing of this type, tier ≤ E, quality ≤ Q) and upgrading it, or by
-// re-rolling a tier-E tool one quality below with scrap and solvent. bestCost takes the cheapest.
-
-// Scrap from scrapping one tool of each quality; re-roll recipes keyed by the input quality.
-const SCRAP_YIELD = { Common: 1, Uncommon: 3, Rare: 15, Epic: 50, Legendary: 150, Mythic: 500 };
-const REROLL = {  // input quality → scrap, solvents, lowest tier the recipe exists at
-  Common:    { scrap: 3,  solv: 1, minTier: 2 },
-  Uncommon:  { scrap: 5,  solv: 1, minTier: 3 },
-  Rare:      { scrap: 15, solv: 1, minTier: 4 },
-  Epic:      { scrap: 30, solv: 1, minTier: 5 },
-  Legendary: { scrap: 50, solv: 2, minTier: 6 },
-};
-const STABILIZER_COST = 75;  // NPC price
-// Per tier: tool scrap, reforging solvent, chemical catalyst, fish oil, seeds (same ids as tool_rolling_rerolling.html)
-const REROLL_ITEMS = {
-  2:  ['915605880',  '782755200',  '283591176',  '2110010',    ['2100005', '2100008', '2100015']],
-  3:  ['1135256162', '1014472344', '1020188259', '3110010',    ['3100005', '3100008', '3100015']],
-  4:  ['1056554024', '1866006436', '98643046',   '4110010',    ['4100005', '4100008', '4100015']],
-  5:  ['378818464',  '1336640512', '1030159712', '5110010',    ['5100005', '5100008', '5100015']],
-  6:  ['945955998',  '479733233',  '389773215',  '6110010',    ['6100005', '6100008', '6100015']],
-  7:  ['785195103',  '1639666736', '1569513170', '793439431',  ['1008417993', '2115422084', '53729166']],
-  8:  ['1571207479', '2081179538', '1359102754', '9679815',    ['1024977657', '757946117', '2129960803']],
-  9:  ['1769663933', '1047477197', '1527038072', '1491156124', ['2120609742', '1537113956', '1530487215']],
-  10: ['1083525875', '214980690',  '391105297',  '1096168904', ['1239830729', '21938971', '1181587439']],
-};
+// A tool at tier E and quality Q can be had by rolling from scratch (fairValue), or by buying a lower
+// tool (any listing of this type, tier ≤ E, quality ≤ Q) and finishing it with the same plan, which may
+// still scrap it and start over. bestCost takes the cheapest.
 
 const minOf = xs => { const v = xs.filter(x => x != null && isFinite(x)); return v.length ? Math.min(...v) : null; };
+const finishCache = new Map();
 
-function solventCost(t) {
-  const [, solv, cat, oil, seeds] = REROLL_ITEMS[t];
-  const seed = minOf(seeds.map(ingredientPrice));
-  const o = ingredientPrice(oil);
-  const catalyst = minOf([ingredientPrice(cat), o != null && seed != null ? 2 * o + 10 * seed : null]);
-  return minOf([ingredientPrice(solv), catalyst != null ? catalyst + STABILIZER_COST : null]);
-}
-
-/** Scrap has few listings, so also price it as a tool of that tier scrapped (median listing: a re-roll
- *  chain needs dozens of scrap, more than the single cheapest tool gives). */
-const scrapCache = new Map();
-
-function scrapCost(t) {
-  if (scrapCache.has(t)) return scrapCache.get(t);
-  const fromTools = Object.values(catalog.tools)
-    .filter(x => x.tier === t && x.price?.median)
-    .map(x => x.price.median / SCRAP_YIELD[x.rarity]);
-  scrapCache.set(t, minOf([ingredientPrice(REROLL_ITEMS[t][0]), ...fromTools]));
-  return scrapCache.get(t);
-}
-
-/** Value of holding (t, q) when reaching tier E at quality ≥ Q is worth lambda; may stop (worth 0). */
-function holdValue(t0, q0, E, Q, lambda) {
-  const qi = QUALITIES.indexOf(Q);
-  let W = {};
-  for (const q of QUALITIES) W[q] = QUALITIES.indexOf(q) >= qi ? lambda : 0;
-  for (let t = E - 1; t >= t0; t--) {
-    const next = {};
-    for (const q of QUALITIES) {
-      let roll = -craftCost(t + 1);
-      for (const [q2, p] of Object.entries(TRANSITION[q])) roll += p * W[q2];
-      next[q] = Math.max(0, roll);
-    }
-    W = next;
+/** Expected cost per (E, Q) tool when buying (t0, q0) at `price` and finishing it. */
+function buyAndUpgrade(type, t0, q0, price, E, Q) {
+  const credit = document.getElementById('credit').checked;
+  const key = `${credit ? type : ''}|${t0}|${q0}|${E}|${Q}|${credit}`;
+  if (!finishCache.has(key)) {
+    finishCache.set(key, cheapestRoll({ E, target: Q, start: [t0, q0], ...rollOpts(type, credit) })?.cost ?? null);
   }
-  return W[q0];
-}
-
-/** Expected cost per (E, Q) tool when buying (t0, q0) at `price` and upgrading it. */
-function buyAndUpgrade(t0, q0, price, E, Q) {
-  if (t0 === E) return q0 === Q ? price : null;
-  for (let t = t0 + 1; t <= E; t++) if (craftCost(t) == null) return null;
-  let lo = 0, hi = 1;
-  while (holdValue(t0, q0, E, Q, hi) < price && hi < 1e13) hi *= 2;
-  if (hi >= 1e13) return null;
-  for (let i = 0; i < 50; i++) {
-    const mid = (lo + hi) / 2;
-    if (holdValue(t0, q0, E, Q, mid) < price) lo = mid; else hi = mid;
-  }
-  return hi;
+  const finish = finishCache.get(key);
+  return finish == null ? null : price + finish;
 }
 
 /** Listing prices for this tool type: catalog lowest, overridden by live listings in the selected regions.
@@ -476,16 +382,10 @@ const bestCache = new Map();
 function bestCost(typeEntry, E, Q, skip = null) {
   const key = `${typeEntry.type}|${E}|${Q}|${skip ?? ''}`;
   if (bestCache.has(key)) return bestCache.get(key);
-  bestCache.set(key, null);  // guards the re-roll recursion
   const qi = QUALITIES.indexOf(Q);
   const routes = [fairValue(typeEntry.type, E, Q)];
   for (const s of Object.values(typeSources(typeEntry, skip))) {
-    if (s.tier <= E && QUALITIES.indexOf(s.rarity) <= qi) routes.push(buyAndUpgrade(s.tier, s.rarity, s.price, E, Q));
-  }
-  const prev = QUALITIES[qi - 1], rr = REROLL[prev];
-  if (rr && E >= rr.minTier) {
-    const base = bestCost(typeEntry, E, prev, skip), sc = scrapCost(E), sv = solventCost(E);
-    if (base != null && sc != null && sv != null) routes.push(base + (rr.scrap * sc + rr.solv * sv) / TRANSITION[prev][Q]);
+    if (s.tier <= E && QUALITIES.indexOf(s.rarity) <= qi) routes.push(buyAndUpgrade(typeEntry.type, s.tier, s.rarity, s.price, E, Q));
   }
   const best = minOf(routes);
   bestCache.set(key, best);
@@ -547,7 +447,7 @@ function render() {
   fairCache.clear();
   bestCache.clear();
   craftCache.clear();
-  scrapCache.clear();
+  finishCache.clear();
   const onlyGood = document.getElementById('only-good').checked;
 
   let rows = '';
@@ -621,6 +521,7 @@ async function loadStatic() {
     fetch('data/tool_catalog.json').then(r => r.json()),
     fetch('/api/market_batch').then(r => r.ok ? r.json() : { items: {} }).catch(() => ({ items: {} })),
     fetch('/api/regions').then(r => r.json()).catch(() => ({ regions: [] })),
+    loadRollSolver(),
   ]);
   catalog = cat;
   ingredientOrders = batch.items || {};

@@ -66,6 +66,14 @@ PROSPECT = {
     },
 }
 
+# Fleeing fish (ocean popups), measured from BitcraftCV tracking logs (2026-11-30 / 12-01,
+# relay-driven, T2 frenzied Muddy Oncor in R8): 347 of 411 spawns caught, ~10 s each
+# from appearing to caught (sail over + one 1.6 s Fish action). The spawn chance per HP
+# and what a catch fillets into come from game data (fleeing_fish).
+# shortcut: one tier, one player's boat; re-measure from the logs at other tiers.
+FLEE_CAUGHT    = 0.84
+FLEE_CATCH_SEC = 10.0
+
 # Fishing node resource_id patterns -> human label
 _NODE_PATTERNS = [
     (re.compile(r'^(\d)110000$'), 'T{tier} Lake (small)'),
@@ -727,6 +735,7 @@ def resolve_all_methods(item_id, quantity, tool_powers, gather_speed, craft_spee
     cex  = game_data.get('cargo_extraction', {})
     icbi = game_data.get('item_chain_by_item', {})
     rmh = game_data.get('resource_max_health', {})
+    fleeing = game_data.get('fleeing_fish', {})
 
     sid = str(item_id)
 
@@ -788,12 +797,7 @@ def resolve_all_methods(item_id, quantity, tool_powers, gather_speed, craft_spee
         if oil_per_fish <= 0:
             continue
 
-        fish_needed   = quantity / oil_per_fish
-        total_work    = fish_needed * ce['actions_required']
         proc_power    = _tool_power(ce.get('tool_requirements', []), tool_powers)
-        proc_attempts = total_work / proc_power
-        proc_stamina  = proc_attempts * ce.get('stamina_per_action', 0.75)
-        proc_time     = proc_attempts * ce.get('time_per_action', 1.6) / craft_speed
         cargo_name    = ce.get('cargo_input_name', item_name(fish_id, recipes, game_data))
 
         fish_sources = _cargo_sources(ebi, cex, fish_id)
@@ -806,6 +810,18 @@ def resolve_all_methods(item_id, quantity, tool_powers, gather_speed, craft_spee
             if f_prob <= 0:
                 continue
 
+            # Fleeing fish the node spawns while you fish it, caught and filleted:
+            # they make the same products, so fewer cargo fish are needed
+            flee = fleeing.get(str(fe['resource_id']))
+            flee_per_fish = (flee['chance'] / fe['prob_per_hp'] * FLEE_CAUGHT) if flee else 0.0
+            flee_target   = flee['products'].get(sid, 0.0) if flee else 0.0
+            fish_needed   = quantity / (oil_per_fish + flee_per_fish * flee_target)
+            flee_catches  = fish_needed * flee_per_fish
+            total_work    = fish_needed * ce['actions_required']
+            proc_attempts = total_work / proc_power
+            proc_stamina  = proc_attempts * ce.get('stamina_per_action', 0.75)
+            proc_time     = proc_attempts * ce.get('time_per_action', 1.6) / craft_speed
+
             fish_casts_per_unit = 1.0 / f_prob
             total_fish_casts = fish_needed * fish_casts_per_unit
             fish_stamina = total_fish_casts * fe['stamina_per_cast']
@@ -816,7 +832,7 @@ def resolve_all_methods(item_id, quantity, tool_powers, gather_speed, craft_spee
             # fish per full node = base prob only
             fish_per_node = float(node_health) * fe['prob_per_hp'] if node_health else None
             # output items from one full node depletion
-            items_per_node = fish_per_node * oil_per_fish if fish_per_node else None
+            items_per_node = fish_per_node * (oil_per_fish + flee_per_fish * flee_target) if fish_per_node else None
 
             label = node_label(rid, game_data)
 
@@ -825,8 +841,9 @@ def resolve_all_methods(item_id, quantity, tool_powers, gather_speed, craft_spee
                 fe, fish_needed, f_power, tool_powers, gather_speed, craft_speed, game_data, recipes
             )
 
+            flee_time     = flee_catches * FLEE_CATCH_SEC
             total_stamina = fish_stamina + proc_stamina + chum_stamina
-            total_time    = fish_time    + proc_time    + chum_time
+            total_time    = fish_time    + proc_time    + chum_time + flee_time
 
             fish_step = {
                 'type':     'fish',
@@ -841,26 +858,38 @@ def resolve_all_methods(item_id, quantity, tool_powers, gather_speed, craft_spee
             proc_step = {
                 'type':     'process',
                 'label':    f'Process {cargo_name} → {iname_out}',
-                'qty_out':  quantity,
+                'qty_out':  fish_needed * oil_per_fish,
                 'qty_label': iname_out,
                 'actions':  proc_attempts,
                 'stamina':  proc_stamina,
                 'time_sec': proc_time,
             }
+            flee_steps = [{
+                'type':     'fish',
+                'label':    f'Catch fleeing fish ({flee["catch"]}) and fillet them',
+                'qty_out':  flee_catches * flee_target,
+                'qty_label': iname_out,
+                'casts':    flee_catches,
+                'stamina':  0.0,
+                'time_sec': flee_time,
+            }] if flee_catches else []
+            products = _products('cargo_by_item', ce, fish_id, fish_needed, sid, fish_needed * oil_per_fish, game_data)
+            for pid, q in (flee['products'].items() if flee_catches else ()):
+                products[pid] = products.get(pid, 0) + q * flee_catches
 
             methods.append({
                 'method_name':         f'Cargo — {cargo_name} → {item_name(item_id, recipes, game_data)} via {label}',
                 'source_node':         rid,
                 'node_label':          label,
                 'fish_name':           cargo_name,
-                'steps':               chum_steps + [fish_step, proc_step],
+                'steps':               chum_steps + [fish_step] + flee_steps + [proc_step],
                 'total_stamina':       total_stamina,
                 'total_time_seconds':  total_time,
                 'total_casts':         total_fish_casts,
                 'total_actions':       proc_attempts,
                 'items_per_full_node': items_per_node,
                 'external_ingredients': chum_external,
-                'products': _products('cargo_by_item', ce, fish_id, fish_needed, sid, quantity, game_data),
+                'products':            products,
             })
 
     # ── Method C: Item chain (extract item → craft → output) ─────────────────

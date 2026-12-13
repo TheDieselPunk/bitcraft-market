@@ -1,7 +1,8 @@
 """
-GET /api/search?username=<name>
+GET /api/search?username=<name>[&region=1]
 
-Returns player ID, username, and toolbelt tools.
+Returns player ID, username, and toolbelt tools; region=1 returns the player's current region_id
+instead of tools (the live relay is one database per region).
 """
 
 import json
@@ -32,6 +33,11 @@ class handler(BaseHTTPRequestHandler):
                 self._send(404, {'error': f'Player "{username}" not found'})
                 return
             username = found
+
+            if params.get('region', [''])[0] == '1':
+                player = api_get(f'/api/players/{player_id}').get('player') or {}
+                self._send(200, {'player_id': player_id, 'username': username, 'region_id': player.get('regionId')})
+                return
 
             tools = get_toolbelt(player_id)
             if not tools:
