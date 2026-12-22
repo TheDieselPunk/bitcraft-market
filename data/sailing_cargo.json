@@ -1,6 +1,6 @@
 {
  "__meta__": {
-  "built": "2026-12-22T06:31:38Z",
+  "built": "2026-12-22T18:43:44Z",
   "units": "raw world units; game E/N = raw / 3; speeds in raw units/s"
  },
  "node_types": [
@@ -175,36 +175,36 @@
   "7": {
    "name": "Virexal",
    "counts": {
-    "wreckage": 957,
-    "shipment": 345,
-    "treasure": 187
+    "wreckage": 950,
+    "shipment": 353,
+    "treasure": 185
    },
    "brackets": [
     {
      "min_level": 1,
-     "nodes": 957,
-     "avg_hop": 84.1,
+     "nodes": 950,
+     "avg_hop": 89.9,
      "share": {
       "wreckage": 1.0
      }
     },
     {
      "min_level": 20,
-     "nodes": 1302,
-     "avg_hop": 79.8,
+     "nodes": 1303,
+     "avg_hop": 85.6,
      "share": {
-      "wreckage": 0.735,
-      "shipment": 0.265
+      "wreckage": 0.7291,
+      "shipment": 0.2709
      }
     },
     {
      "min_level": 50,
-     "nodes": 1489,
-     "avg_hop": 72.8,
+     "nodes": 1488,
+     "avg_hop": 75.6,
      "share": {
-      "wreckage": 0.6427,
-      "shipment": 0.2317,
-      "treasure": 0.1256
+      "wreckage": 0.6384,
+      "shipment": 0.2372,
+      "treasure": 0.1243
      }
     }
    ]
@@ -212,36 +212,36 @@
   "8": {
    "name": "Solmere",
    "counts": {
-    "wreckage": 920,
-    "shipment": 341,
+    "wreckage": 919,
+    "shipment": 338,
     "treasure": 129
    },
    "brackets": [
     {
      "min_level": 1,
-     "nodes": 920,
-     "avg_hop": 86.8,
+     "nodes": 919,
+     "avg_hop": 87.1,
      "share": {
       "wreckage": 1.0
      }
     },
     {
      "min_level": 20,
-     "nodes": 1261,
-     "avg_hop": 68.9,
+     "nodes": 1257,
+     "avg_hop": 67.4,
      "share": {
-      "wreckage": 0.7296,
-      "shipment": 0.2704
+      "wreckage": 0.7311,
+      "shipment": 0.2689
      }
     },
     {
      "min_level": 50,
-     "nodes": 1390,
-     "avg_hop": 69.6,
+     "nodes": 1386,
+     "avg_hop": 69.8,
      "share": {
-      "wreckage": 0.6619,
-      "shipment": 0.2453,
-      "treasure": 0.0928
+      "wreckage": 0.6631,
+      "shipment": 0.2439,
+      "treasure": 0.0931
      }
     }
    ]
@@ -249,15 +249,15 @@
   "9": {
    "name": "Marowik",
    "counts": {
-    "wreckage": 990,
-    "shipment": 385,
-    "treasure": 166
+    "wreckage": 992,
+    "shipment": 383,
+    "treasure": 178
    },
    "brackets": [
     {
      "min_level": 1,
-     "nodes": 990,
-     "avg_hop": 91.1,
+     "nodes": 992,
+     "avg_hop": 88.5,
      "share": {
       "wreckage": 1.0
      }
@@ -265,20 +265,20 @@
     {
      "min_level": 20,
      "nodes": 1375,
-     "avg_hop": 78.3,
+     "avg_hop": 77.0,
      "share": {
-      "wreckage": 0.72,
-      "shipment": 0.28
+      "wreckage": 0.7215,
+      "shipment": 0.2785
      }
     },
     {
      "min_level": 50,
-     "nodes": 1541,
-     "avg_hop": 71.4,
+     "nodes": 1553,
+     "avg_hop": 75.1,
      "share": {
-      "wreckage": 0.6424,
-      "shipment": 0.2498,
-      "treasure": 0.1077
+      "wreckage": 0.6388,
+      "shipment": 0.2466,
+      "treasure": 0.1146
      }
     }
    ]
@@ -287,35 +287,35 @@
    "name": "Elyndor",
    "counts": {
     "wreckage": 821,
-    "shipment": 316,
+    "shipment": 317,
     "treasure": 133
    },
    "brackets": [
     {
      "min_level": 1,
      "nodes": 821,
-     "avg_hop": 86.3,
+     "avg_hop": 83.6,
      "share": {
       "wreckage": 1.0
      }
     },
     {
      "min_level": 20,
-     "nodes": 1137,
-     "avg_hop": 76.3,
+     "nodes": 1138,
+     "avg_hop": 68.5,
      "share": {
-      "wreckage": 0.7221,
-      "shipment": 0.2779
+      "wreckage": 0.7214,
+      "shipment": 0.2786
      }
     },
     {
      "min_level": 50,
-     "nodes": 1270,
-     "avg_hop": 71.3,
+     "nodes": 1271,
+     "avg_hop": 68.6,
      "share": {
-      "wreckage": 0.6465,
-      "shipment": 0.2488,
-      "treasure": 0.1047
+      "wreckage": 0.6459,
+      "shipment": 0.2494,
+      "treasure": 0.1046
      }
     }
    ]
@@ -323,35 +323,35 @@
   "13": {
    "name": "Hexalis",
    "counts": {
-    "wreckage": 1454,
+    "wreckage": 1453,
     "shipment": 512,
     "treasure": 203
    },
    "brackets": [
     {
      "min_level": 1,
-     "nodes": 1454,
-     "avg_hop": 98.3,
+     "nodes": 1453,
+     "avg_hop": 89.0,
      "share": {
       "wreckage": 1.0
      }
     },
     {
      "min_level": 20,
-     "nodes": 1966,
-     "avg_hop": 79.6,
+     "nodes": 1965,
+     "avg_hop": 76.4,
      "share": {
-      "wreckage": 0.7396,
-      "shipment": 0.2604
+      "wreckage": 0.7394,
+      "shipment": 0.2606
      }
     },
     {
      "min_level": 50,
-     "nodes": 2169,
-     "avg_hop": 77.5,
+     "nodes": 2168,
+     "avg_hop": 75.1,
      "share": {
-      "wreckage": 0.6704,
-      "shipment": 0.2361,
+      "wreckage": 0.6702,
+      "shipment": 0.2362,
       "treasure": 0.0936
      }
     }
@@ -360,36 +360,36 @@
   "14": {
    "name": "Lumethis",
    "counts": {
-    "wreckage": 1021,
-    "shipment": 366,
-    "treasure": 193
+    "wreckage": 1024,
+    "shipment": 358,
+    "treasure": 192
    },
    "brackets": [
     {
      "min_level": 1,
-     "nodes": 1021,
-     "avg_hop": 80.6,
+     "nodes": 1024,
+     "avg_hop": 77.6,
      "share": {
       "wreckage": 1.0
      }
     },
     {
      "min_level": 20,
-     "nodes": 1387,
-     "avg_hop": 72.1,
+     "nodes": 1382,
+     "avg_hop": 68.1,
      "share": {
-      "wreckage": 0.7361,
-      "shipment": 0.2639
+      "wreckage": 0.741,
+      "shipment": 0.259
      }
     },
     {
      "min_level": 50,
-     "nodes": 1580,
-     "avg_hop": 71.5,
+     "nodes": 1574,
+     "avg_hop": 69.5,
      "share": {
-      "wreckage": 0.6462,
-      "shipment": 0.2316,
-      "treasure": 0.1222
+      "wreckage": 0.6506,
+      "shipment": 0.2274,
+      "treasure": 0.122
      }
     }
    ]
@@ -397,36 +397,36 @@
   "17": {
    "name": "Draxen",
    "counts": {
-    "wreckage": 1025,
+    "wreckage": 1027,
     "shipment": 374,
     "treasure": 152
    },
    "brackets": [
     {
      "min_level": 1,
-     "nodes": 1025,
-     "avg_hop": 79.7,
+     "nodes": 1027,
+     "avg_hop": 73.0,
      "share": {
       "wreckage": 1.0
      }
     },
     {
      "min_level": 20,
-     "nodes": 1399,
-     "avg_hop": 70.7,
+     "nodes": 1401,
+     "avg_hop": 70.5,
      "share": {
-      "wreckage": 0.7327,
-      "shipment": 0.2673
+      "wreckage": 0.733,
+      "shipment": 0.267
      }
     },
     {
      "min_level": 50,
-     "nodes": 1551,
-     "avg_hop": 62.8,
+     "nodes": 1553,
+     "avg_hop": 65.9,
      "share": {
-      "wreckage": 0.6609,
-      "shipment": 0.2411,
-      "treasure": 0.098
+      "wreckage": 0.6613,
+      "shipment": 0.2408,
+      "treasure": 0.0979
      }
     }
    ]
@@ -434,36 +434,36 @@
   "18": {
    "name": "Oryxen",
    "counts": {
-    "wreckage": 886,
-    "shipment": 292,
+    "wreckage": 884,
+    "shipment": 289,
     "treasure": 139
    },
    "brackets": [
     {
      "min_level": 1,
-     "nodes": 886,
-     "avg_hop": 87.2,
+     "nodes": 884,
+     "avg_hop": 86.0,
      "share": {
       "wreckage": 1.0
      }
     },
     {
      "min_level": 20,
-     "nodes": 1178,
-     "avg_hop": 69.0,
+     "nodes": 1173,
+     "avg_hop": 69.1,
      "share": {
-      "wreckage": 0.7521,
-      "shipment": 0.2479
+      "wreckage": 0.7536,
+      "shipment": 0.2464
      }
     },
     {
      "min_level": 50,
-     "nodes": 1317,
-     "avg_hop": 73.2,
+     "nodes": 1312,
+     "avg_hop": 76.3,
      "share": {
-      "wreckage": 0.6727,
-      "shipment": 0.2217,
-      "treasure": 0.1055
+      "wreckage": 0.6738,
+      "shipment": 0.2203,
+      "treasure": 0.1059
      }
     }
    ]
@@ -479,7 +479,7 @@
     {
      "min_level": 1,
      "nodes": 895,
-     "avg_hop": 92.0,
+     "avg_hop": 85.4,
      "share": {
       "wreckage": 1.0
      }
@@ -487,7 +487,7 @@
     {
      "min_level": 20,
      "nodes": 1221,
-     "avg_hop": 72.9,
+     "avg_hop": 75.8,
      "share": {
       "wreckage": 0.733,
       "shipment": 0.267
@@ -496,7 +496,7 @@
     {
      "min_level": 50,
      "nodes": 1360,
-     "avg_hop": 62.8,
+     "avg_hop": 66.9,
      "share": {
       "wreckage": 0.6581,
       "shipment": 0.2397,
@@ -511,40 +511,40 @@
    "name": "Salt Deposit",
    "regions": {
     "7": {
-     "nodes": 2134,
-     "avg_hop": 33.6
+     "nodes": 2131,
+     "avg_hop": 30.9
     },
     "8": {
-     "nodes": 1614,
-     "avg_hop": 41.1
+     "nodes": 1613,
+     "avg_hop": 47.0
     },
     "9": {
      "nodes": 1942,
-     "avg_hop": 43.6
+     "avg_hop": 45.9
     },
     "12": {
-     "nodes": 2809,
-     "avg_hop": 37.0
+     "nodes": 2818,
+     "avg_hop": 33.8
     },
     "13": {
      "nodes": 3643,
-     "avg_hop": 19.4
+     "avg_hop": 23.5
     },
     "14": {
-     "nodes": 2451,
-     "avg_hop": 39.7
+     "nodes": 2450,
+     "avg_hop": 40.1
     },
     "17": {
-     "nodes": 4000,
-     "avg_hop": 26.1
+     "nodes": 3991,
+     "avg_hop": 25.6
     },
     "18": {
-     "nodes": 3282,
-     "avg_hop": 30.7
+     "nodes": 3280,
+     "avg_hop": 30.5
     },
     "19": {
      "nodes": 2370,
-     "avg_hop": 34.6
+     "avg_hop": 30.4
     }
    }
   }
